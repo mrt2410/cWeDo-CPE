@@ -1,5 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const { loadApp } = require("./helpers.js");
 
 // Packets copied from a real hub's debug log (port 1 each time).
@@ -73,4 +75,19 @@ test("an unrecognised device shows a generic icon; clearSensors empties the tile
   window.clearSensors();
   assert.equal(tile(window, 1).dataset.device, "empty");
   assert.equal(tile(window, 2).dataset.device, "empty");
+});
+
+test("port tile CSS uses flex centering and constrains sprite images so tall icons do not clip", () => {
+  const css = fs.readFileSync(path.join(__dirname, "..", "css", "style.css"), "utf8");
+  const tileRule = css.match(/\.ptile\{[^}]*\}/)[0];
+  const imgRule = css.match(/\.ptile img\{[^}]*\}/)[0];
+  assert.match(tileRule, /display:flex/);
+  assert.doesNotMatch(tileRule, /display:grid/);
+  assert.match(tileRule, /align-items:center/);
+  assert.match(tileRule, /justify-content:center/);
+  assert.match(imgRule, /max-width:90%/);
+  assert.match(imgRule, /max-height:90%/);
+  assert.match(imgRule, /min-width:0/);
+  assert.match(imgRule, /min-height:0/);
+  assert.match(imgRule, /object-fit:contain/);
 });

@@ -13,6 +13,12 @@ is plugged into the hub's external ports, 1 and 2. Issue #3.
   Duplicate attach events (the hub sometimes sends one twice) are harmless.
 - **Visibility:** the tiles are hidden by CSS unless the hub widget is in its connected
   (`.on`) state.
+- **Layout:** `.ptile` uses flexbox centering (`display:flex;align-items:center;justify-content:center`)
+  and `.ptile img` sets `min-width:0;min-height:0` alongside `max-width:90%;max-height:90%` so
+  nearly square sprites (`MotorPowerBlock`, `182×179`) scale to fit the tile's `78px` height.
+  Previously, `display:grid` without an explicit row track created an implicit `auto` row taller
+  than `78px`, pushing the motor icon past the bottom edge where `overflow:hidden` clipped its
+  border.
 - **Scope:** only ports 1 and 2. Hub-internal devices (RGB light, piezo, voltage/current)
   are not shown. Recognised types are the same three as the rest of the app
   (`DEV_MOTOR`, `DEV_TILT`, `DEV_DISTANCE`); add a new type to `PORT_KINDS`/`PORT_SPRITES`.

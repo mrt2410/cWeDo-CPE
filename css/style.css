@@ -342,9 +342,9 @@
   #hubports{position:absolute;top:84px;right:26px;z-index:39;display:none;gap:12px}
   #hub.on + #hubports{display:flex}
   .ptile{position:relative;width:96px;height:78px;border-radius:14px;background:#fff;overflow:hidden;
-    box-shadow:0 2px 8px rgba(0,60,110,.3);display:grid;place-items:center;color:#2b93cf}
+    box-shadow:0 2px 8px rgba(0,60,110,.3);display:flex;align-items:center;justify-content:center;color:#2b93cf}
   .ptile.empty{background:rgba(255,255,255,.55);border:2px dashed #9fb3c4;box-shadow:none}
-  .ptile img{max-width:90%;max-height:90%;object-fit:contain}
+  .ptile img{max-width:90%;max-height:90%;min-width:0;min-height:0;object-fit:contain}
   .ptile svg{width:40px;height:40px;fill:none;stroke:currentColor;stroke-width:1.8;
     stroke-linecap:round;stroke-linejoin:round}
   .ptile .pnum{position:absolute;top:3px;left:6px;z-index:1;font-size:13px;font-weight:700;color:#fff;
