@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>cWeDo CPE</title>
+<link rel="icon" href="favicon.ico" sizes="any">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -15,30 +16,52 @@
   <div id="splashVersion"></div>
 </div>
 
+<div id="unsupported" hidden>
+  <div class="card">
+    <h1>Browser Not Supported</h1>
+    <p>Connecting to a Smarthub needs Web Bluetooth, which this browser doesn't have.</p>
+    <p>Open cWeDo CPE in Chrome, Edge, Opera or Brave on a computer, Chromebook or Android phone, or Samsung Internet on Android.</p>
+    <button id="stilltry">Still Try</button>
+  </div>
+</div>
+
 <div id="app">
   <div id="work">
     <div id="stage"><div id="sheet">
       <div id="empty">Drag blocks from the tray below to build a program.<br>Start each program with a Start block.</div>
-      <div id="caret"></div><div id="ring"></div><div id="band"></div>
+      <div id="caret"></div><div id="ring"></div><div id="band"></div><div id="selbox"></div>
     </div></div>
 
     <div id="versionTag"></div>
 
-    <button id="hub">
-      <div class="brick"></div>
-      <div class="badge"><svg viewBox="0 0 24 24"><path d="M12 2l5 5-5 5 5 5-5 5V2z"/><path d="M7 8l10 8M7 16L17 8" stroke="#fff" stroke-width="2" fill="none"/></svg></div>
-      <div class="state">Not connected</div>
-    </button>
+    <div id="hubbox">
+      <button id="hub">
+        <div class="brick"></div>
+        <div class="badge"><svg viewBox="0 0 24 24"><path d="M12 2l5 5-5 5 5 5-5 5V2z"/><path d="M7 8l10 8M7 16L17 8" stroke="#fff" stroke-width="2" fill="none"/></svg></div>
+        <div class="state">Not connected</div>
+      </button>
+      <div id="hubports"></div>
+    </div>
 
     <div id="filerail">
       <button class="rbtn" id="saveasbtn" aria-label="Save As"><svg viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg></button>
-      <button class="rbtn" id="openbtn" aria-label="Open"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button>
+      <button class="rbtn" id="openbtn" title="Open" aria-label="Open" aria-haspopup="menu" aria-expanded="false" aria-controls="openmenu"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg><svg class="chev" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3"/></svg></button>
+      <div id="openmenu" role="menu" aria-label="Open">
+        <button id="openfromdevice" role="menuitem"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Device</button>
+        <button id="openfromrecipe" role="menuitem"><svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 8h6M9 12h6"/></svg>Recipe</button>
+      </div>
     </div>
     <input id="openfile" type="file" accept="application/json,.json" style="display:none">
 
     <div id="rail">
       <button class="rbtn" id="zin"  aria-label="Zoom in"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M11 8v6M8 11h6M16.5 16.5L21 21"/></svg></button>
       <button class="rbtn" id="zout" aria-label="Zoom out"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M8 11h6M16.5 16.5L21 21"/></svg></button>
+      <button class="rbtn" id="selbtn" title="Select blocks" aria-label="Select blocks" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M10 4h4M10 20h4M4 10v4M20 10v4"/></svg></button>
+    </div>
+
+    <div id="selbar" role="toolbar" aria-label="Selection actions">
+      <button class="sbtn" id="seldup" title="Duplicate" aria-label="Duplicate selected blocks"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+      <button class="sbtn del" id="seldel" title="Delete" aria-label="Delete selected blocks"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
     </div>
 
     <div id="display">
@@ -62,12 +85,12 @@
         <button id="refresh" aria-label="Search again"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg></button>
         <div id="hint"></div>
       </div>
-      <div id="ports"></div>
-      <div id="diagwrap">
+      <div id="diagwrap" class="closed">
         <div id="diagbar">
           <button id="diagtoggle"><span class="car">&#9660;</span> Diagnostics (development only)</button>
           <button id="copylog">Copy</button>
         </div>
+        <div id="ports"></div>
         <div id="diag"></div>
       </div>
     </aside>
@@ -176,9 +199,36 @@
   </div>
 </div>
 
+<div id="recipepick">
+  <div id="rpcard" role="dialog" aria-modal="true" aria-label="Open a recipe">
+    <h3>Open a recipe</h3>
+    <div id="rpbody">
+      <div id="rpleft">
+        <input id="rpsearch" type="search" placeholder="Search recipes…" aria-label="Search recipes" autocomplete="off">
+        <div id="rpfilter" role="group" aria-label="Filter by hardware"></div>
+        <div id="rplist" role="listbox" aria-label="Recipes"></div>
+        <div id="rpempty" hidden>No recipes match.</div>
+      </div>
+      <div id="rpdetail">
+        <div id="rpmodelbox"><img id="rpmodel" alt="The real model" hidden></div>
+        <div id="rpimgbox"><img id="rpimg" alt=""></div>
+        <h4 id="rptitle"></h4>
+        <p id="rpdesc"></p>
+        <p id="rpby"></p>
+        <div id="rpneeds"></div>
+      </div>
+    </div>
+    <div id="rpbtns">
+      <button id="rpcancel">Cancel</button>
+      <button id="rpopen">Open recipe</button>
+    </div>
+  </div>
+</div>
+
 <script src="data/bundle.js"></script>
 <script src="data/soundbank.js"></script>
 <script src="data/bgbank.js"></script>
+<script src="data/recipes.js"></script>
 <script src="js/blocks/core.js"></script>
 <script src="js/blocks/tilt-sensor.js"></script>
 <script src="js/blocks/motion-sensor.js"></script>

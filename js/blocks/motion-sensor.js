@@ -2,23 +2,25 @@
 const DIST_EPS=0.2;     /* how much movement counts as a distance change */
 
 const Motion={
-  state:{port:null,value:null,prev:null,raw:null},
-  reset(){ Motion.state={port:null,value:null,prev:null,raw:null}; },
-  onAttach(port){ Motion.state.port=port; configurePort(port,DEV_DISTANCE); },
-  onDetach(port){ if(Motion.state.port===port) Motion.reset(); },
-  onValue(val,raw){
-    const prev=Motion.state.value, cur=Math.max(0,Math.min(10,val));
-    Motion.state.prev=prev; Motion.state.value=cur; Motion.state.raw=raw;
+  get state(){ return activeIO().motion; },
+  set state(v){ activeIO().motion=v; },
+  reset(io){ const target=io||activeIO(); target.motion={port:null,value:null,prev:null,raw:null}; },
+  onAttach(port,h){ activeIO(h).motion.port=port; configurePort(port,DEV_DISTANCE,h); },
+  onDetach(port,h){ const io=activeIO(h); if(io.motion.port===port) Motion.reset(io); },
+  onValue(val,raw,io){
+    const target=io||activeIO();
+    const prev=target.motion.value, cur=Math.max(0,Math.min(10,val));
+    target.motion.prev=prev; target.motion.value=cur; target.motion.raw=raw;
     if(prev!=null){
       const d=cur-prev;
-      if(Math.abs(d)>DIST_EPS) bump('AnyDistanceChange');
-      if(d<-DIST_EPS) bump('DistanceChangeCloser');
-      if(d> DIST_EPS) bump('DistanceChangeFurther');
+      if(Math.abs(d)>DIST_EPS) bump('AnyDistanceChange',target);
+      if(d<-DIST_EPS) bump('DistanceChangeCloser',target);
+      if(d> DIST_EPS) bump('DistanceChangeFurther',target);
     }
   },
-  attached(){ return Motion.state.port!=null; },
-  describe(){
-    const d=Motion.state;
+  attached(io){ return (io||activeIO()).motion.port!=null; },
+  describe(io){
+    const d=(io||activeIO()).motion;
     return '<div class="prow"><b>Distance</b> '+(d.port?'port '+d.port+
         (d.value!=null?' — '+d.value.toFixed(1):''):'not attached')+
         (d.raw?'<span class="raw">'+d.raw+'</span>':'')+'</div>';

@@ -87,8 +87,8 @@ function wireDisplayChrome(){
 }
 function openDisplay(){ if(displaySize==='closed') displaySize='medium'; }
 
-function applyMath(op,it){
-  const n=inputNumber(it,null);
+function applyMath(op,it,r){
+  const n=inputNumber(it,null,runnerHub(r));
   if(n==null){ log('display maths skipped — no input attached'); return; }
   const cur=displayNumber();
   let out;
@@ -106,11 +106,11 @@ const Display={
     if(!it.input){ log('Display skipped — no input attached'); await sleep(STEP,r); return; }
     displayContent = it.input==='TextInput'
       ? String(it.inputValue==null?'':it.inputValue)
-      : (inputNumber(it,0)??0);
+      : (inputNumber(it,0,runnerHub(r))??0);
     log('display shows "'+displayContent+'"');
     openDisplay(); paintDisplay(); await sleep(STEP,r);
   },
-  async execMath(op,it,r){ applyMath(op,it); await sleep(STEP,r); },
+  async execMath(op,it,r){ applyMath(op,it,r); await sleep(STEP,r); },
   async execClosed(it,r){
     displaySize='closed'; log('display closed'); paintDisplay(); await sleep(STEP,r);
   },
@@ -121,7 +121,7 @@ const Display={
     displaySize='full'; log('display full size'); paintDisplay(); await sleep(STEP,r);
   },
   async execBackground(it,r){
-    const n=inputNumber(it,1);
+    const n=inputNumber(it,1,runnerHub(r));
     if(n==null) log('Display Background skipped — no input attached');
     else{
       displayBg=Math.max(0,Math.min(BG_COUNT,Math.round(n)));

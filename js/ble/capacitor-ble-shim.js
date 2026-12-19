@@ -33,10 +33,11 @@ const NATIVE_BLE_GATT_NAMES = {
 };
 const resolveGattName = u => NATIVE_BLE_GATT_NAMES[u] || u;
 
-/* Must match js/app.js's own LAST_HUB_KEY constant — getDevices() below
-   needs to read the remembered hub id and there's no shared module system
+/* Must match js/app.js's own LAST_HUB_KEY / LAST_HUBS_KEY constants — getDevices()
+   below needs to read the remembered hub ids and there's no shared module system
    between these plain, script-tag-loaded files. */
 const NATIVE_BLE_LAST_HUB_KEY = 'wedo:lastHub';
+const NATIVE_BLE_LAST_HUBS_KEY = 'wedo:lastHubs';
 
 /**
  * Builds a navigator.bluetooth-shaped object backed by a
@@ -138,12 +139,24 @@ function createCapacitorBluetoothShim(BleClient, storage) {
     isNativeBleShim: true,
     async getDevices() {
       try {
-        const raw = storage.getItem(NATIVE_BLE_LAST_HUB_KEY);
-        if (!raw) return [];
-        const { id } = JSON.parse(raw);
-        if (!id) return [];
+        let ids = [];
+        const rawList = storage.getItem(NATIVE_BLE_LAST_HUBS_KEY);
+        if (rawList) {
+          const arr = JSON.parse(rawList);
+          if (Array.isArray(arr)) {
+            ids = [...new Set(arr.map(x => x && x.id).filter(Boolean))];
+          }
+        }
+        if (!ids.length) {
+          const raw = storage.getItem(NATIVE_BLE_LAST_HUB_KEY);
+          if (raw) {
+            const { id } = JSON.parse(raw);
+            if (id) ids = [id];
+          }
+        }
+        if (!ids.length) return [];
         await ensureInit();
-        const found = await BleClient.getDevices([id]);
+        const found = await BleClient.getDevices(ids);
         return found.map(dev => getDeviceShim(dev.deviceId, dev.name));
       } catch (e) { return []; }
     },

@@ -19,21 +19,23 @@ Object.assign(Telemetry,{
       };
       await write(inputFormat(VOLTAGE_PORT,DEV_VOLTAGE,0,2));   /* mode 0, SI */
       await write(inputFormat(CURRENT_PORT,DEV_CURRENT,0,2));
-    }catch(e){ log('voltage/current setup failed: '+e.message); }
+    }catch(e){ log(hubLogPrefix(h)+'voltage/current setup failed: '+e.message); }
     try{
       const val=await io.getCharacteristic(C_SENSOR);
       /* h.val (js/app.js's own sensor-value listener) already calls
          startNotifications() and adds its own listener — this adds a
          second listener on the same characteristic rather than replacing
          it, which the Web Bluetooth / EventTarget API supports directly */
-      val.addEventListener('characteristicvaluechanged',ev=>{
+      if(!h._onVoltCur) h._onVoltCur=ev=>{
         const buf=ev.target.value.buffer;
         const v=new Uint8Array(buf), dv=new DataView(buf);
         if(v.length<6) return;
         const port=v[1], reading=dv.getFloat32(2,true);
         if(port===VOLTAGE_PORT){ h.voltageMv=reading; renderHubs(); }
         else if(port===CURRENT_PORT){ h.currentMa=reading; renderHubs(); }
-      });
-    }catch(e){ log('voltage/current notifications unavailable: '+e.message); }
+      };
+      if(val.removeEventListener) val.removeEventListener('characteristicvaluechanged',h._onVoltCur);
+      val.addEventListener('characteristicvaluechanged',h._onVoltCur);
+    }catch(e){ log(hubLogPrefix(h)+'voltage/current notifications unavailable: '+e.message); }
   }
 });

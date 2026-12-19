@@ -13,6 +13,9 @@ const pscale=()=>parseFloat(getComputedStyle(document.documentElement).getProper
 /* ---- model ---- */
 let stacks=[];            /* {id,x,y,items:[]} */
 let uid=1;
+let selectMode=false, marquee=null;
+const selectedItems=new Set();
+let itemBoxes=new Map();
 
 /* ---- save / open (the board's program only — the custom recorded sound
    persists separately, see syncSensorMic/startRecording) ---- */
@@ -24,6 +27,7 @@ function serializeProgram(){
 function applyProgram(data){
   if(!data||data.format!==PROGRAM_FORMAT||!Array.isArray(data.stacks))
     throw new Error('not a WeDo CPE program file');
+  if(selectMode||selectedItems.size) setSelectMode(false);
   stacks=data.stacks;
   uid=1+stacks.reduce((m,st)=>Math.max(m,st.id||0),0);
 }
@@ -119,26 +123,97 @@ function buildSeq(items,x,y,s,ctx,stack,inLoop){
       const inner=buildSeq(it.children,0,0,s,probe,stack,true);
       const childW=Math.max(inner,S.MotorOffBlock.w*s);
       const fin=!!it.input;
-      const aw=childW+(CAV_L+(fin?CAV_R_FIN:CAV_R_INF))*s;
-      at(archEl(childW,s,fin),x+w,y-ARCH_TOP*s,{type:'item',arr:items,index:idx,stack});
+      const rightW=(fin?CAV_R_FIN:CAV_R_INF)*s;
+      const aw=childW+CAV_L*s+rightW;
+      const archBox=archEl(childW,s,fin);
+      at(archBox,x+w,y-ARCH_TOP*s,{type:'item',arr:items,index:idx,stack});
       buildSeq(it.children,x+w+CAV_L*s,y,s,ctx,stack,true);
       const sx=x+w+aw-(fin?SOCK_FIN:SOCK_INF)*s;
       if(ctx.anchors) ctx.anchors.push({kind:'socket',item:it,x:sx,y:y+BH*s});
-      if(it.input) at(blockEl(it.input,s,it.inputValue),sx-S[it.input].w*s/2,y+(BH-OVER)*s,
-                      {type:'input',item:it,arr:items,index:idx,stack});
+      let inpEl=null, inpRect=null;
+      if(it.input){
+        const im=S[it.input], ix=sx-im.w*s/2, iy=y+(BH-OVER)*s;
+        inpEl=blockEl(it.input,s,it.inputValue);
+        inpRect={x:ix,y:iy,w:im.w*s,h:im.h*s};
+        at(inpEl,ix,iy,{type:'input',item:it,arr:items,index:idx,stack});
+      }
+      if(ctx.boxes){
+        const rects=[
+          {x:x+w,y:y-ARCH_TOP*s,w:aw,h:ARCH_TOP*s},
+          {x:x+w,y:y,w:CAV_L*s,h:BH*s},
+          {x:x+w+CAV_L*s+childW,y:y,w:rightW,h:BH*s},
+        ];
+        if(inpRect) rects.push(inpRect);
+        const bx0=x+w, by0=y-ARCH_TOP*s;
+        const bx1=Math.max(x+w+aw,inpRect?inpRect.x+inpRect.w:0);
+        const by1=Math.max(y-ARCH_TOP*s+ARCH_H*s,inpRect?inpRect.y+inpRect.h:0);
+        ctx.boxes.set(it,{item:it,stack,arr:items,index:idx,inLoop:!!inLoop,
+          ux:(x+w)/s,uy:y/s,rects,bounds:{x:bx0,y:by0,w:bx1-bx0,h:by1-by0},
+          els:inpEl?[archBox,inpEl]:[archBox]});
+      }
       if(!fin) sealed=true;
       w+=aw;
     } else if(it.t==='i'){
-      at(blockEl(it.key,s,it.value),x+w,y,{type:'item',arr:items,index:idx,stack});
-      w+=S[it.key].w*s;
+      const im=S[it.key], iel=blockEl(it.key,s,it.value);
+      at(iel,x+w,y,{type:'item',arr:items,index:idx,stack});
+      if(ctx.boxes){
+        const rect={x:x+w,y:y,w:im.w*s,h:im.h*s};
+        ctx.boxes.set(it,{item:it,stack,arr:items,index:idx,inLoop:!!inLoop,
+          ux:(x+w)/s,uy:y/s,rects:[rect],bounds:rect,els:[iel]});
+      }
+      w+=im.w*s;
     } else {
       const m=S[it.key];
-      at(blockEl(it.key,s,it.letter),x+w,y+(BH-m.h)*s,{type:'item',arr:items,index:idx,stack});
+      const bel=blockEl(it.key,s,it.letter);
+      if(ctx.anchors&&stack&&stack.items===items&&idx===0&&STARTS.has(it.key)){
+        const slot=stackHubSlot(stack);
+        const showHub=(typeof connectedHubs==='function'&&connectedHubs().length>1)||slot>1;
+        if(showHub){
+          const sb=document.createElement('button');
+          sb.type='button';sb.className='stackhub';sb.dataset.slot=String(slot);
+          sb.textContent='#'+slot;
+          sb.title='Hub #'+slot+' (tap to switch)';
+          sb.__stack=stack;
+          bel.appendChild(sb);
+        }
+      }
+      if(ctx.anchors&&stack&&MOTOR_BLOCKS.has(it.key)){
+        const slot=stackHubSlot(stack);
+        const targetHub=typeof hubForSlot==='function'?hubForSlot(slot):undefined;
+        const port=motorBlockPort(it);
+        const showPort=(targetHub&&hasTwoMotors(targetHub))||port!=null;
+        if(showPort){
+          const mp=document.createElement('button');
+          mp.type='button';mp.className='motorport';mp.dataset.mport=port?String(port):'all';
+          mp.textContent=port?'P'+port:'1+2';
+          mp.title=port?('Motor port '+port+' (tap to switch)'):'Both motor ports (tap to switch)';
+          mp.__item=it;mp.__stack=stack;
+          bel.appendChild(mp);
+        }
+      }
+      const by=y+(BH-m.h)*s;
+      at(bel,x+w,by,{type:'item',arr:items,index:idx,stack});
+      let inpEl=null, inpRect=null;
       if(SOCKETED.has(it.key)){
         const sx=x+w+m.w*s/2;
         if(ctx.anchors) ctx.anchors.push({kind:'socket',item:it,x:sx,y:y+BH*s});
-        if(it.input) at(blockEl(it.input,s,it.inputValue),sx-S[it.input].w*s/2,y+(BH-OVER)*s,
-                        {type:'input',item:it,stack});
+        if(it.input){
+          const im=S[it.input], ix=sx-im.w*s/2, iy=y+(BH-OVER)*s;
+          inpEl=blockEl(it.input,s,it.inputValue);
+          inpRect={x:ix,y:iy,w:im.w*s,h:im.h*s};
+          at(inpEl,ix,iy,{type:'input',item:it,stack});
+        }
+      }
+      if(ctx.boxes){
+        const bodyRect={x:x+w,y:by,w:m.w*s,h:m.h*s};
+        const rects=inpRect?[bodyRect,inpRect]:[bodyRect];
+        const bx0=Math.min(bodyRect.x,inpRect?inpRect.x:bodyRect.x);
+        const by0=Math.min(bodyRect.y,inpRect?inpRect.y:bodyRect.y);
+        const bx1=Math.max(bodyRect.x+bodyRect.w,inpRect?inpRect.x+inpRect.w:0);
+        const by1=Math.max(bodyRect.y+bodyRect.h,inpRect?inpRect.y+inpRect.h:0);
+        ctx.boxes.set(it,{item:it,stack,arr:items,index:idx,inLoop:!!inLoop,
+          ux:(x+w)/s,uy:y/s,rects,bounds:{x:bx0,y:by0,w:bx1-bx0,h:by1-by0},
+          els:inpEl?[bel,inpEl]:[bel]});
       }
       w+=m.w*s;
     }
@@ -204,7 +279,8 @@ function render(){
   const s=scale();
   anchors=[];
   itemEl=new Map();
-  const ctx={el:sheet,anchors,map:itemEl};
+  itemBoxes=new Map();
+  const ctx={el:sheet,anchors,map:itemEl,boxes:itemBoxes};
   /* stack positions are held unscaled; multiplying here keeps the gaps between
      programs in proportion to the blocks at every zoom level */
   stacks.forEach(st=>buildSeq(st.items,st.x*s,st.y*s,s,ctx,st));
@@ -220,6 +296,10 @@ function render(){
     }
     ejectAnim=null;
   }
+  for(const it of [...selectedItems]){
+    if(!itemBoxes.has(it)) selectedItems.delete(it);
+  }
+  paintSelection();
 }
 
 /* ---- palette ---- */
@@ -263,7 +343,158 @@ let drag=null;   /* {payload,grabX,grabY,w,h} */
 const ghost=document.getElementById('ghost'),
       caret=document.getElementById('caret'),
       ring=document.getElementById('ring'),
-      band=document.getElementById('band');
+      band=document.getElementById('band'),
+      selbox=document.getElementById('selbox'),
+      selbar=document.getElementById('selbar'),
+      selbtn=document.getElementById('selbtn');
+
+/* ---- area selection (marquee select, duplicate, delete) ---- */
+const rectsIntersect=(a,b)=>
+  a.x<=b.x+b.w && a.x+a.w>=b.x && a.y<=b.y+b.h && a.y+a.h>=b.y;
+const marqueeMatches=ev=>
+  marquee&&(marquee.pointerId==null||ev.pointerId==null||ev.pointerId===marquee.pointerId);
+const marqueeRect=m=>{
+  const x=Math.min(m.sx,m.cx), y=Math.min(m.sy,m.cy);
+  return {x,y,w:Math.abs(m.cx-m.sx),h:Math.abs(m.cy-m.sy)};
+};
+function positionSelectionBar(){
+  if(selectedItems.size===0||marquee){ selbar.classList.remove('open'); return; }
+  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  selectedItems.forEach(it=>{
+    const b=itemBoxes.get(it); if(!b) return;
+    x0=Math.min(x0,b.bounds.x); y0=Math.min(y0,b.bounds.y);
+    x1=Math.max(x1,b.bounds.x+b.bounds.w); y1=Math.max(y1,b.bounds.y+b.bounds.h);
+  });
+  if(!isFinite(x0)){ selbar.classList.remove('open'); return; }
+  selbar.classList.add('open');
+  const stage=stageEl(), work=document.getElementById('work');
+  const wRect=work.getBoundingClientRect(), sRect=stage.getBoundingClientRect();
+  if(!(wRect.width>0&&wRect.height>0)){
+    selbar.style.left='16px'; selbar.style.top='16px'; return;
+  }
+  const barW=selbar.offsetWidth||104, barH=selbar.offsetHeight||56;
+  const vx0=x0-stage.scrollLeft+(sRect.left-wRect.left);
+  const vy0=y0-stage.scrollTop +(sRect.top -wRect.top);
+  const vx1=x1-stage.scrollLeft+(sRect.left-wRect.left);
+  const vy1=y1-stage.scrollTop +(sRect.top -wRect.top);
+  let left=(vx0+vx1-barW)/2;
+  let top=vy0-barH-12;
+  if(top<12) top=vy1+12;
+  left=Math.max(12,Math.min(wRect.width-barW-12,left));
+  top=Math.max(12,Math.min(wRect.height-barH-12,top));
+  selbar.style.left=Math.round(left)+'px';
+  selbar.style.top=Math.round(top)+'px';
+}
+function paintSelection(){
+  document.querySelectorAll('#sheet .blk.selected').forEach(el=>el.classList.remove('selected'));
+  const markItem=it=>{
+    const b=itemBoxes.get(it); if(!b) return;
+    b.els.forEach(el=>el.classList.add('selected'));
+    if(it.t==='r'&&Array.isArray(it.children)) it.children.forEach(markItem);
+  };
+  selectedItems.forEach(markItem);
+  positionSelectionBar();
+}
+function clearSelection(){
+  selectedItems.clear();
+  paintSelection();
+}
+function setSelectMode(on){
+  selectMode=!!on;
+  selbtn.classList.toggle('active',selectMode);
+  selbtn.setAttribute('aria-pressed',selectMode?'true':'false');
+  stageEl().classList.toggle('selecting',selectMode);
+  if(selectMode){
+    if(panDrag){ panDrag=null; stageEl().classList.remove('panning'); }
+    clearHold(pending); pending=null;
+    if(drag){
+      ghost.style.display='none'; ghost.innerHTML='';
+      caret.style.display=ring.style.display=band.style.display='none';
+      document.getElementById('tray').classList.remove('over');
+      drag=null;
+    }
+    flashBanner('Drag around blocks to select them, or tap a block. Press Esc to exit.');
+  }else{
+    marquee=null;
+    selbox.style.display='none';
+    clearSelection();
+  }
+}
+function updateSelectionFromRect(rect){
+  selectedItems.clear();
+  itemBoxes.forEach((box,it)=>{
+    if(box.rects.some(r=>rectsIntersect(rect,r))) selectedItems.add(it);
+  });
+  for(const it of [...selectedItems]){
+    if(it.t==='r'&&Array.isArray(it.children)){
+      it.children.forEach(ch=>selectedItems.delete(ch));
+    }
+  }
+  paintSelection();
+}
+function deleteSelected(){
+  if(selectedItems.size===0) return;
+  let removed=0;
+  const touches=items=>items.some(it=>selectedItems.has(it)||(it.t==='r'&&Array.isArray(it.children)&&touches(it.children)));
+  const kept=[];
+  stacks.forEach(st=>{
+    if(touches(st.items)) stopStack(st);
+    const next=[];
+    st.items.forEach(it=>{
+      if(selectedItems.has(it)){ removed++; return; }
+      if(it.t==='r'&&Array.isArray(it.children)){
+        const ch=[];
+        it.children.forEach(c=>{ if(selectedItems.has(c)) removed++; else ch.push(c); });
+        it.children=ch;
+      }
+      next.push(it);
+    });
+    if(next.length===0) return;
+    st.items=next;
+    if(!(st.items[0]&&st.items[0].t==='b'&&STARTS.has(st.items[0].key))) delete st.hub;
+    kept.push(st);
+  });
+  stacks=kept;
+  setSelectMode(false);
+  render();
+  log('deleted '+removed+' selected block'+(removed===1?'':'s'));
+  flashBanner('Deleted '+removed+' block'+(removed===1?'':'s'));
+}
+function duplicateSelected(){
+  if(selectedItems.size===0) return;
+  const runs=[];
+  const collectRuns=(arr,st,allowHub)=>{
+    let i=0;
+    while(i<arr.length){
+      if(!selectedItems.has(arr[i])){
+        if(arr[i].t==='r'&&Array.isArray(arr[i].children)) collectRuns(arr[i].children,st,false);
+        i++;continue;
+      }
+      const start=i;
+      while(i<arr.length&&selectedItems.has(arr[i])) i++;
+      const slice=arr.slice(start,i);
+      const box=itemBoxes.get(slice[0]);
+      const keepHub=allowHub&&start===0&&st.hub>1&&slice[0].t==='b'&&STARTS.has(slice[0].key)?st.hub:undefined;
+      runs.push({items:slice,ux:box?box.ux:st.x,uy:box?box.uy:st.y,hub:keepHub});
+    }
+  };
+  stacks.forEach(st=>collectRuns(st.items,st,true));
+  if(!runs.length) return;
+  const s=scale();
+  const maxX=Math.max(10,3200/s-220), maxY=Math.max(10+ARCH_TOP,1800/s-ARCH_H-80);
+  runs.forEach(run=>{
+    const cloned=run.items.map(it=>JSON.parse(JSON.stringify(it)));
+    const nx=Math.max(10,Math.min(maxX,run.ux+40));
+    const ny=Math.max(10+ARCH_TOP,Math.min(maxY,run.uy+ARCH_H+60));
+    const st={id:uid++,x:nx,y:ny,items:cloned};
+    if(run.hub>1) st.hub=run.hub;
+    stacks.push(st);
+  });
+  setSelectMode(false);
+  render();
+  log('duplicated '+runs.length+' selection group'+(runs.length===1?'':'s'));
+  flashBanner('Duplicated '+runs.length+' group'+(runs.length===1?'':'s'));
+}
 
 /* a bare loop dragged over a run of blocks swallows them instead of being refused */
 function isBareLoop(p){
@@ -386,10 +617,22 @@ addEventListener('pointerdown',ev=>{
     touchPts.set(ev.pointerId,{x:ev.clientX,y:ev.clientY});
     if(touchPts.size===2){
       if(drag) finishDrag(lastX,lastY);   /* safely drop whatever was mid-drag */
+      if(marquee){ marquee=null; selbox.style.display='none'; }
       clearHold(pending);pending=null;
       pinch={dist:touchDist(),cu0:cu};
     }
     if(touchPts.size>=2){ ev.preventDefault(); return; }
+  }
+  if(selectMode){
+    if(ev.target&&ev.target.closest&&ev.target.closest('.pitem')){
+      setSelectMode(false);
+    }else if(ev.target&&ev.target.closest&&ev.target.closest('#stage')){
+      const pt=toSheet(ev.clientX,ev.clientY);
+      marquee={sx:pt.x,sy:pt.y,cx:pt.x,cy:pt.y,scx:ev.clientX,scy:ev.clientY,
+               pointerId:ev.pointerId,moved:false};
+      ev.preventDefault();
+      return;
+    }
   }
   if(ev.pointerType==='mouse'&&ev.target.closest('#stage')&&!ev.target.closest('.blk')){
     const stage=stageEl();
@@ -405,6 +648,35 @@ addEventListener('pointerdown',ev=>{
     pending={from:'tray',key:pit.dataset.key,rect:pit.getBoundingClientRect(),
              sx:ev.clientX,sy:ev.clientY,pt:ev.pointerType,t0:Date.now()};
     lastX=ev.clientX;lastY=ev.clientY;return;
+  }
+  const sh=ev.target.closest('.stackhub');
+  if(sh&&sh.__stack&&document.getElementById('sheet').contains(sh)){
+    ev.preventDefault();ev.stopPropagation();
+    const st=sh.__stack;
+    stopStack(st);
+    const maxSlot=Math.max(1,Math.min(MAX_HUBS,connectedHubs().length));
+    const cur=stackHubSlot(st);
+    const next=cur>=maxSlot?1:cur+1;
+    if(next===1) delete st.hub; else st.hub=next;
+    log('stack assigned to Hub #'+next);
+    render();return;
+  }
+  const mp=ev.target.closest('.motorport');
+  if(mp&&mp.__item&&document.getElementById('sheet').contains(mp)){
+    ev.preventDefault();ev.stopPropagation();
+    const it=mp.__item, st=mp.__stack;
+    if(st) stopStack(st);
+    const targetHub=st&&typeof hubForSlot==='function'?hubForSlot(stackHubSlot(st)):undefined;
+    if(!(targetHub&&hasTwoMotors(targetHub))){
+      delete it.port;
+      log('motor port reset to both ports');
+    }else{
+      const cur=motorBlockPort(it);
+      const next=cur==null?1:(cur===1?2:null);
+      if(next==null) delete it.port; else it.port=next;
+      log('motor port set to '+(next?'P'+next:'both ports'));
+    }
+    render();return;
   }
   const el=ev.target.closest('.blk');
   if(el&&el.__ref&&document.getElementById('sheet').contains(el)){
@@ -474,7 +746,9 @@ function beginDrag(ev){
       payload={kind:'input',key:it0.key,value:it0.value};
     }else{
       isArch=!!(it0&&it0.t==='r');
+      const keepHub=ref.stack&&ref.stack.items===ref.arr&&ref.index===0?ref.stack.hub:undefined;
       payload={kind:'chain',items:ref.arr.splice(ref.index)};
+      if(keepHub>1) payload.hub=keepHub;
     }
     if(ref.stack&&ref.stack.items===ref.arr&&ref.arr.length===0)
       stacks=stacks.filter(x=>x!==ref.stack);
@@ -504,7 +778,7 @@ function handleTap(p){
   if(it.key==='StartBlock'){ runStack(ref.stack); }
   /* same path as a real key press, so every block with that letter runs */
   else if(it.key==='StartOnKeyPressBlock'){ triggerKey(it.letter||'A'); }
-  else if(it.key==='StartOnButtonPressBlock'){ triggerButtonPress(); }
+  else if(it.key==='StartOnButtonPressBlock'){ runStack(ref.stack); }
 }
 /* ---- editing an input's value ---- */
 let editing=null, edBuf='';
@@ -869,6 +1143,20 @@ addEventListener('pointermove',ev=>{
       return;
     }
   }
+  if(marqueeMatches(ev)){
+    const pt=toSheet(ev.clientX,ev.clientY);
+    marquee.cx=pt.x; marquee.cy=pt.y;
+    if(!marquee.moved&&Math.hypot(ev.clientX-marquee.scx,ev.clientY-marquee.scy)>=4) marquee.moved=true;
+    if(marquee.moved){
+      const r=marqueeRect(marquee);
+      selbox.style.display='block';
+      selbox.style.left=r.x+'px'; selbox.style.top=r.y+'px';
+      selbox.style.width=r.w+'px'; selbox.style.height=r.h+'px';
+      updateSelectionFromRect(r);
+    }
+    ev.preventDefault();
+    return;
+  }
   if(panDrag){
     const stage=stageEl();
     stage.scrollLeft=panDrag.left-(ev.clientX-panDrag.sx);
@@ -937,7 +1225,9 @@ function finishDrag(cx,cy){
         ? [{t:'i',key:drag.payload.key,value:drag.payload.value}]
         : drag.payload.items;
       const sc=scale();
-      stacks.push({id:uid++,x:Math.max(10,p.x/sc),y:Math.max(10+ARCH_TOP,p.y/sc),items});
+      const st={id:uid++,x:Math.max(10,p.x/sc),y:Math.max(10+ARCH_TOP,p.y/sc),items};
+      if(drag.payload.hub>1) st.hub=drag.payload.hub;
+      stacks.push(st);
     }
   }
   ghost.style.display='none';ghost.innerHTML='';
@@ -948,6 +1238,20 @@ function finishDrag(cx,cy){
 }
 addEventListener('pointerup',ev=>{
   if(ev.pointerType==='touch'){ touchPts.delete(ev.pointerId); if(touchPts.size<2) pinch=null; }
+  if(marqueeMatches(ev)){
+    const m=marquee; marquee=null;
+    selbox.style.display='none';
+    let r;
+    if(m.moved){
+      const pt=toSheet(ev.clientX,ev.clientY);
+      m.cx=pt.x; m.cy=pt.y;
+      r=marqueeRect(m);
+    }else{
+      r={x:m.sx,y:m.sy,w:0,h:0};
+    }
+    updateSelectionFromRect(r);
+    return;
+  }
   if(panDrag){ panDrag=null; stageEl().classList.remove('panning'); return; }
   if(pending&&!drag){
     const p=pending;pending=null;clearHold(p);
@@ -960,6 +1264,12 @@ addEventListener('pointerup',ev=>{
 /* the browser claiming the gesture as a scroll cancels the pointer */
 addEventListener('pointercancel',ev=>{
   if(ev.pointerType==='touch'){ touchPts.delete(ev.pointerId); if(touchPts.size<2) pinch=null; }
+  if(marqueeMatches(ev)){
+    marquee=null;
+    selbox.style.display='none';
+    paintSelection();
+    return;
+  }
   if(panDrag){ panDrag=null; stageEl().classList.remove('panning'); }
   clearHold(pending);
   if(!drag){pending=null;return;}
@@ -976,6 +1286,25 @@ function applyZoom(newCu){
 function setZoom(delta){ applyZoom(cu+delta); }
 zin.onclick =()=>setZoom(16);
 zout.onclick=()=>setZoom(-16);
+selbtn.onclick=()=>setSelectMode(!selectMode);
+document.getElementById('seldup').onclick=duplicateSelected;
+document.getElementById('seldel').onclick=deleteSelected;
+stageEl().addEventListener('scroll',()=>{
+  if(selectedItems.size>0&&!marquee) positionSelectionBar();
+});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&(selectMode||selectedItems.size>0)){
+    setSelectMode(false);
+    return;
+  }
+  if((e.key==='Delete'||e.key==='Backspace')&&selectedItems.size>0){
+    const t=e.target;
+    if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA')) return;
+    if(document.querySelector('#editor.open,#saveas.open,#sounds.open,#speeds.open,#tones.open,#backgrounds.open,#letters.open,#colours.open,#openlist.open,#recipepick.open')) return;
+    e.preventDefault();
+    deleteSelected();
+  }
+});
 /* the canvas is bigger than the viewport in every direction, so a plain wheel
    would otherwise just scroll it — zoom is more useful there, and dragging
    blank canvas (see panDrag above) already covers panning with a mouse */
@@ -984,9 +1313,17 @@ stageEl().addEventListener('wheel',ev=>{
   setZoom(ev.deltaY<0?16:-16);
 },{passive:false});
 addEventListener('resize',()=>{drawTray();paintDisplay();});
-const APP_VERSION='1.1.0';
+const APP_VERSION='1.2.0';
 splashVersion.textContent=versionTag.textContent='v'+APP_VERSION;
 addEventListener('load',()=>setTimeout(()=>splash.classList.add('gone'),900));
+/* Browser check: without Web Bluetooth (Firefox, Safari, iOS) a hub can't be
+   reached, so show the Browser Not Supported page. The packaged Android app
+   gets Web Bluetooth from js/ble/capacitor-ble-shim.js, so it is never gated. */
+const nativeApp=!!(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform());
+const hasWebBluetooth=!!(navigator.bluetooth&&typeof navigator.bluetooth.requestDevice==='function');
+const unsupportedEl=document.getElementById('unsupported');
+unsupportedEl.hidden=nativeApp||hasWebBluetooth;
+document.getElementById('stilltry').onclick=()=>{unsupportedEl.hidden=true;};
 document.getElementById('stop').onclick=stopAll;
 
 /* ---- save as / open ---- */
@@ -1098,10 +1435,104 @@ function closeOpenListDialog(){
 document.getElementById('saveasbtn').onclick=openSaveAsDialog;
 document.getElementById('sacancel').onclick=closeSaveAsDialog;
 document.getElementById('saok').onclick=confirmSaveAs;
-document.getElementById('openbtn').onclick=()=>{
+/* ---- Open > Recipe: list + preview of the ready-made programs embedded in data/recipes.js ---- */
+const rpEl=document.getElementById('recipepick'),rpList=document.getElementById('rplist'),
+      rpSearch=document.getElementById('rpsearch'),rpOpenBtn=document.getElementById('rpopen');
+let rpSelected=null;
+const rpHw=new Set();   /* hardware filter buttons currently pressed */
+const rpRecipes=()=>(window.WEDO_DATA&&WEDO_DATA.recipes)||[];
+function rpShow(r){
+  rpSelected=r;
+  rpList.querySelectorAll('.rprow').forEach(b=>{
+    const on=!!r&&b.dataset.id===r.id; b.classList.toggle('sel',on); b.setAttribute('aria-selected',on);
+  });
+  rpOpenBtn.disabled=!r;
+  const mdl=document.getElementById('rpmodel');
+  mdl.hidden=!r||!r.model; mdl.onerror=()=>{ mdl.hidden=true; };
+  if(r&&r.model) mdl.src=r.model; else mdl.removeAttribute('src');
+  const img=document.getElementById('rpimg');
+  img.hidden=!r||!r.image; img.onerror=()=>{ img.hidden=true; };
+  if(r&&r.image) img.src=r.image; else img.removeAttribute('src');
+  document.getElementById('rptitle').textContent=r?r.title:'';
+  document.getElementById('rpdesc').textContent=r?r.description:'';
+  const by=document.getElementById('rpby'); by.textContent=r?'By '+r.author:'';
+  if(r&&r.source){
+    const a=document.createElement('a'); a.href=r.source; a.target='_blank'; a.rel='noopener'; a.textContent='Source';
+    by.append(' · ',a);
+  }
+  const needs=document.getElementById('rpneeds'); needs.textContent='';
+  if(r){
+    r.needs.forEach(n=>{ const c=document.createElement('span'); c.className='need'; c.textContent='Needs '+n; needs.appendChild(c); });
+    r.tags.forEach(n=>{ const c=document.createElement('span'); c.textContent=n; needs.appendChild(c); });
+  }
+}
+function rpFilter(){
+  const q=rpSearch.value.trim().toLowerCase();
+  const hit=rpRecipes().filter(r=>[...rpHw].every(h=>r.needs.includes(h))).filter(r=>!q||[r.title,r.description,r.author,...r.tags,...r.needs].join(' ').toLowerCase().includes(q));
+  rpList.textContent='';
+  hit.forEach(r=>{
+    const b=document.createElement('button'); b.className='rprow'; b.dataset.id=r.id; b.setAttribute('role','option');
+    if(r.model){ const t=document.createElement('img'); t.className='rpthumb'; t.src=r.model; t.alt=''; t.loading='lazy'; b.appendChild(t); }
+    const tx=document.createElement('span'); tx.className='rptxt'; tx.append(r.title);
+    const i=document.createElement('i'); i.textContent=r.blocks+' blocks'; tx.appendChild(i); b.appendChild(tx);
+    b.onclick=()=>rpShow(r); rpList.appendChild(b);
+  });
+  document.getElementById('rpempty').hidden=hit.length>0;
+  rpShow(hit.includes(rpSelected)?rpSelected:hit[0]||null);
+}
+function rpBuildFilter(){
+  const n={}; rpRecipes().forEach(r=>r.needs.forEach(h=>{ if(!/ model$/.test(h)) n[h]=(n[h]||0)+1; }));  /* hardware only, not "LEGO X model" */
+  const box=document.getElementById('rpfilter'); box.textContent='';
+  Object.keys(n).sort((a,b)=>n[b]-n[a]).forEach(h=>{
+    const b=document.createElement('button'); b.dataset.hw=h; b.textContent=h; b.setAttribute('aria-pressed','false');
+    b.onclick=()=>{
+      if(rpHw.has(h)) rpHw.delete(h); else rpHw.add(h);
+      b.setAttribute('aria-pressed',rpHw.has(h)); rpFilter();
+    };
+    box.appendChild(b);
+  });
+}
+function openRecipePicker(){
+  if(!rpRecipes().length){ flashBanner('No recipes are bundled in this build.'); return; }
+  rpSearch.value=''; rpSelected=null; rpHw.clear(); rpBuildFilter(); rpFilter();
+  rpEl.classList.add('open');
+  setTimeout(()=>{ if(rpEl.classList.contains('open')) rpEl.classList.add('armed'); },300);
+}
+function closeRecipePicker(){ rpEl.classList.remove('open','armed'); }
+rpSearch.oninput=rpFilter;
+document.getElementById('rpcancel').onclick=closeRecipePicker;
+rpOpenBtn.onclick=()=>{
+  if(!rpSelected) return;
+  const r=rpSelected; closeRecipePicker();
+  openProgramText(JSON.stringify(r.program),r.title);   /* via text so the embedded copy is never mutated */
+};
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&rpEl.classList.contains('open')) closeRecipePicker(); });
+
+function openFromDevice(){
   if(window.NativeProgramStorage&&window.NativeProgramStorage.available) openOpenListDialog();
   else document.getElementById('openfile').click();
-};
+}
+/* ---- Open menu: "Device" (the original Open) or "Recipe" ---- */
+const openMenu=document.getElementById('openmenu'),openBtn=document.getElementById('openbtn');
+function setOpenMenu(open){
+  openMenu.classList.toggle('open',open);
+  openBtn.setAttribute('aria-expanded',open?'true':'false');
+  if(open) openMenu.querySelector('[role=menuitem]').focus();
+}
+openBtn.onclick=()=>setOpenMenu(!openMenu.classList.contains('open'));
+document.getElementById('openfromdevice').onclick=()=>{ setOpenMenu(false); openFromDevice(); };
+document.getElementById('openfromrecipe').onclick=()=>{ setOpenMenu(false); openRecipePicker(); };
+document.addEventListener('pointerdown',e=>{
+  if(openMenu.classList.contains('open')&&!openMenu.contains(e.target)&&!openBtn.contains(e.target)) setOpenMenu(false);
+});
+document.addEventListener('keydown',e=>{
+  if(!openMenu.classList.contains('open')) return;
+  if(e.key==='Escape'){ setOpenMenu(false); openBtn.focus(); }
+  else if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+    const it=[...openMenu.querySelectorAll('[role=menuitem]')],i=it.indexOf(document.activeElement);
+    it[(i+(e.key==='ArrowDown'?1:it.length-1))%it.length].focus(); e.preventDefault();
+  }
+});
 document.getElementById('olclose').onclick=closeOpenListDialog;
 document.getElementById('openfile').onchange=e=>{
   const file=e.target.files[0];
@@ -1109,9 +1540,9 @@ document.getElementById('openfile').onchange=e=>{
   if(file) handleOpenFile(file);
 };
 
-restoreProgram();
-restoreCustomSound();
-drawTray();render();
+/* Boot calls (restoreProgram/restoreCustomSound/drawTray/render) live at the
+   bottom of this file so every const/let binding (including hubs/hubOrder) is
+   initialized before the first render(). */
 
 
 /* ================= Stage 2: Bluetooth ================= */
@@ -1119,19 +1550,147 @@ const HUB_SERVICE='00001523-1212-efde-1523-785feabcd123';
 const IO_SERVICE ='00004f0e-1212-efde-1523-785feabcd123';
 const C_NAME='00001524-1212-efde-1523-785feabcd123';
 const C_ATTACHED='00001527-1212-efde-1523-785feabcd123';
+const C_OFF='0000152b-1212-efde-1523-785feabcd123'; // "turn off hub": write 0x00 (verified on a hub 2026-10-13)
 const C_INPUT   ='00001563-1212-efde-1523-785feabcd123';
 const C_OUTPUT  ='00001565-1212-efde-1523-785feabcd123';
 const C_SENSOR  ='00001560-1212-efde-1523-785feabcd123';
 const listEl=document.getElementById('list'),diagEl=document.getElementById('diag'),
       hintEl=document.getElementById('hint'),refreshBtn=document.getElementById('refresh');
-const hubs=new Map();let scanning=null,busy=false;
-const connectedHub=()=>[...hubs.values()].find(h=>h.connected);
+const MAX_HUBS=3;
+const hubs=new Map();let hubOrder=[],scanning=null,busy=false,connectTimeoutMs=15000;
+function connectedHubs(){
+  const out=[], seen=new Set();
+  hubOrder.forEach(id=>{
+    const h=hubs.get(id);
+    if(h&&h.connected&&!seen.has(id)){ seen.add(id); out.push(h); }
+  });
+  hubs.forEach((h,id)=>{
+    if(h&&h.connected&&!seen.has(id)){ seen.add(id); out.push(h); }
+  });
+  return out;
+}
+const connectedHub=()=>connectedHubs()[0];
+function hubSlot(h){
+  if(!h||!h.connected) return 0;
+  const idx=connectedHubs().indexOf(h);
+  return idx>=0?idx+1:0;
+}
+function hubForSlot(slot){
+  return slot>=1?connectedHubs()[slot-1]:undefined;
+}
+let lastMultiHub=false;
+function reorderHubSlot(fromIdx,toIdx){
+  const list=connectedHubs();
+  const ids=list.map(x=>x.device&&x.device.id).filter(Boolean);
+  if(fromIdx<0||fromIdx>=ids.length||toIdx<0||toIdx>=ids.length||fromIdx===toIdx) return;
+  const [moved]=ids.splice(fromIdx,1);
+  ids.splice(toIdx,0,moved);
+  hubOrder=ids;
+  syncRememberedHubs();
+  renderHubs();setHubWidget();renderPorts();render();
+}
+function moveHubSlot(h,delta){
+  const list=connectedHubs();
+  const i=list.indexOf(h);
+  if(i<0) return;
+  reorderHubSlot(i,i+delta);
+}
+const ICON_REFRESH='<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>';
+const ICON_ADD='<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>';
+let hubDrag=null;
+function clearHubDropMarks(){
+  listEl.querySelectorAll('.row.drop-before,.row.drop-after,.row.dragging').forEach(el=>{
+    el.classList.remove('drop-before','drop-after','dragging');
+  });
+}
+function hubDropIndex(clientY){
+  const rows=[...listEl.querySelectorAll('.row.connected')];
+  if(!rows.length) return -1;
+  for(let i=0;i<rows.length;i++){
+    const rect=rows[i].getBoundingClientRect();
+    if(clientY<=rect.top+rect.height/2) return i;
+  }
+  return rows.length-1;
+}
+function setHint(text,auto=false){
+  hintEl.textContent=text;
+  if(auto) hintEl.dataset.auto='1';
+  else delete hintEl.dataset.auto;
+}
+addEventListener('pointermove',ev=>{
+  if(!hubDrag||ev.pointerId!==hubDrag.pointerId) return;
+  if(!hubDrag.active){
+    if(Math.abs(ev.clientY-hubDrag.startY)<6) return;
+    hubDrag.active=true;
+    hubDrag.row.classList.add('dragging');
+  }
+  const rows=[...listEl.querySelectorAll('.row.connected')];
+  rows.forEach(el=>el.classList.remove('drop-before','drop-after'));
+  const toIdx=hubDropIndex(ev.clientY);
+  hubDrag.toIdx=toIdx;
+  if(toIdx>=0&&toIdx!==hubDrag.fromIdx&&rows[toIdx]){
+    rows[toIdx].classList.add(toIdx<hubDrag.fromIdx?'drop-before':'drop-after');
+  }
+});
+function finishHubDrag(ev,commit){
+  if(!hubDrag||ev.pointerId!==hubDrag.pointerId) return;
+  const d=hubDrag; hubDrag=null;
+  clearHubDropMarks();
+  if(commit&&d.active&&d.toIdx>=0&&d.toIdx!==d.fromIdx){
+    reorderHubSlot(d.fromIdx,d.toIdx);
+  }
+}
+addEventListener('pointerup',ev=>finishHubDrag(ev,true));
+addEventListener('pointercancel',ev=>finishHubDrag(ev,false));
 const logLines=[];
 
-/* ---- remembering & auto-reconnecting to the last hub ---- */
+/* ---- remembering & auto-reconnecting to up to MAX_HUBS hubs ---- */
 const LAST_HUB_KEY='wedo:lastHub';
+const LAST_HUBS_KEY='wedo:lastHubs';
+function loadRememberedHubs(){
+  try{
+    const rawList=localStorage.getItem(LAST_HUBS_KEY);
+    if(rawList){
+      const arr=JSON.parse(rawList);
+      if(Array.isArray(arr)){
+        const clean=arr.filter(x=>x&&x.id).slice(0,MAX_HUBS).map(x=>({id:x.id,name:x.name}));
+        if(clean.length) return clean;
+      }
+    }
+  }catch(e){}
+  try{
+    const raw=localStorage.getItem(LAST_HUB_KEY);
+    if(raw){
+      const one=JSON.parse(raw);
+      if(one&&one.id) return [{id:one.id,name:one.name}];
+    }
+  }catch(e){}
+  return [];
+}
+function saveRememberedHubs(list){
+  const clean=Array.isArray(list)?list.filter(x=>x&&x.id).slice(0,MAX_HUBS).map(x=>({id:x.id,name:x.name})):[];
+  try{
+    if(clean.length===0){
+      localStorage.removeItem(LAST_HUBS_KEY);
+      localStorage.removeItem(LAST_HUB_KEY);
+    }else{
+      localStorage.setItem(LAST_HUBS_KEY,JSON.stringify(clean));
+      localStorage.setItem(LAST_HUB_KEY,JSON.stringify(clean[0]));
+    }
+  }catch(e){}
+}
+function syncRememberedHubs(){
+  const list=connectedHubs().filter(h=>h.device&&h.device.id)
+    .map(h=>({id:h.device.id,name:h.name}));
+  if(list.length) saveRememberedHubs(list);
+}
 function rememberLastHub(id,name){
   try{ localStorage.setItem(LAST_HUB_KEY,JSON.stringify({id,name})); }catch(e){}
+  try{
+    const prev=loadRememberedHubs().filter(x=>x.id!==id);
+    prev.unshift({id,name});
+    localStorage.setItem(LAST_HUBS_KEY,JSON.stringify(prev.slice(0,MAX_HUBS)));
+  }catch(e){}
 }
 /* the actual GATT connect (device.gatt.connect(), services, characteristics)
    needs a real browser and real hardware to verify — this only handles
@@ -1156,24 +1715,26 @@ async function autoReconnect(){
     if(!cap.secure){ log('auto-reconnect skipped: not a secure context'); return; }
     if(!cap.bt){ log('auto-reconnect skipped: Web Bluetooth not available'); return; }
     if(!navigator.bluetooth.getDevices){ log('auto-reconnect skipped: getDevices() not supported by this browser'); return; }
-    if(connectedHub()) return;
-    const raw=localStorage.getItem(LAST_HUB_KEY);
-    if(!raw){ log('auto-reconnect: no remembered Smarthub'); return; }
-    const {id,name}=JSON.parse(raw);
-    if(!id) return;
-    log('auto-reconnect: looking for '+(name||id)+'…');
-    document.getElementById('hub').querySelector('.state').textContent=
-      'Reconnecting'+(name?' to '+name:'')+'…';
-    const ok=await attemptAutoReconnect({
-      getDevices:()=>navigator.bluetooth.getDevices(),
-      connect,
-      isConnected:()=>!!connectedHub(),
-      lastId:id,
-    });
-    if(!ok){
-      log('auto-reconnect: gave up on '+(name||id)+' — not found or not reachable');
-      setHubWidget();
+    const saved=loadRememberedHubs();
+    if(!saved.length){ log('auto-reconnect: no remembered Smarthub'); return; }
+    for(const item of saved.slice(0,MAX_HUBS)){
+      if(connectedHubs().length>=MAX_HUBS) break;
+      const existing=hubs.get(item.id);
+      if(existing&&existing.connected) continue;
+      log('auto-reconnect: looking for '+(item.name||item.id)+'…');
+      if(connectedHubs().length===0){
+        document.getElementById('hub').querySelector('.state').textContent=
+          'Reconnecting'+(item.name?' to '+item.name:'')+'…';
+      }
+      const ok=await attemptAutoReconnect({
+        getDevices:()=>navigator.bluetooth.getDevices(),
+        connect,
+        isConnected:()=>!!(hubs.get(item.id)&&hubs.get(item.id).connected),
+        lastId:item.id,
+      });
+      if(!ok) log('auto-reconnect: gave up on '+(item.name||item.id)+' — not found or not reachable');
     }
+    setHubWidget();
   }catch(e){ log('auto-reconnect error: '+e.message); }
 }
 function log(m){
@@ -1217,20 +1778,70 @@ function capabilities(){
   return {secure,bt,scan};
 }
 function renderHubs(){
-  const conn=connectedHub();listEl.innerHTML='';
-  refreshBtn.disabled=!!conn||busy;
-  if(conn) hintEl.textContent='Only one Smarthub at a time. Disconnect this one to choose another.';
+  const conns=connectedHubs(), atMax=conns.length>=MAX_HUBS;
+  listEl.innerHTML='';
+  refreshBtn.disabled=atMax||busy;
+  if(conns.length>0){
+    refreshBtn.innerHTML=ICON_ADD;
+    refreshBtn.classList.add('add');
+    refreshBtn.setAttribute('aria-label','Add another Smarthub');
+    refreshBtn.title='Add another Smarthub';
+  }else{
+    refreshBtn.innerHTML=ICON_REFRESH;
+    refreshBtn.classList.remove('add');
+    refreshBtn.setAttribute('aria-label','Search again');
+    refreshBtn.title='Search for Smarthubs';
+  }
+  if(atMax){
+    setHint('Up to '+MAX_HUBS+' Smarthubs at a time. Disconnect one to choose another.',true);
+  }else if(conns.length>0&&!busy&&(!hintEl.textContent||hintEl.dataset.auto)){
+    setHint(conns.length+' of '+MAX_HUBS+' Smarthubs connected. Press + to add another.',true);
+  }else if(conns.length===0&&hintEl.dataset.auto){
+    setHint('',false);
+  }
   if(hubs.size===0){const p=document.createElement('div');
     p.style.cssText='color:#a9b4bf;font-size:14px;padding:14px 6px';
     p.textContent='No Smarthubs yet. Switch the hub on, then press the search button below.';
     listEl.appendChild(p);return;}
-  hubs.forEach(h=>{
+  const disconnected=[...hubs.values()].filter(h=>!h.connected);
+  const ordered=conns.concat(disconnected);
+  ordered.forEach(h=>{
     const r=document.createElement('div');let cls='row ';
+    const slot=h.connected?conns.indexOf(h)+1:0;
     if(h.connected) cls+=h.pressed?'pressed':'connected';
-    else if(conn) cls+='blocked'; else cls+=h.pressed?'pressed':'found';
+    else if(atMax) cls+='blocked'; else cls+=h.pressed?'pressed':'found';
+    if(h.connected&&conns.length>1) cls+=' draggable';
     r.className=cls;
-    r.innerHTML='<div class="hbrick"></div><div class="nm">'+(h.name||'Unnamed hub')+'</div>';
+    if(slot) r.dataset.slot=String(slot);
+    if(h.connected&&conns.length>1){
+      const grip=document.createElement('span');grip.className='hdrag';
+      grip.title='Drag to reorder';grip.setAttribute('aria-hidden','true');
+      grip.innerHTML='<svg viewBox="0 0 16 20"><circle cx="5" cy="4" r="1.5"/><circle cx="11" cy="4" r="1.5"/><circle cx="5" cy="10" r="1.5"/><circle cx="11" cy="10" r="1.5"/><circle cx="5" cy="16" r="1.5"/><circle cx="11" cy="16" r="1.5"/></svg>';
+      r.appendChild(grip);
+      r.addEventListener('pointerdown',ev=>{
+        if(ev.button!==undefined&&ev.button!==0) return;
+        if(ev.target&&ev.target.closest&&ev.target.closest('button')) return;
+        hubDrag={pointerId:ev.pointerId,fromIdx:slot-1,toIdx:slot-1,startY:ev.clientY,row:r,active:false};
+      });
+    }
     if(h.connected){
+      const sb=document.createElement('span');sb.className='slotbadge';sb.dataset.slot=String(slot);
+      sb.textContent='#'+slot;r.appendChild(sb);
+    }
+    const br=document.createElement('div');br.className='hbrick';r.appendChild(br);
+    const nm=document.createElement('div');nm.className='nm';nm.textContent=h.name||'Unnamed hub';
+    nm.title=h.name||'Unnamed hub';r.appendChild(nm);
+    if(h.connected){
+      if(conns.length>1){
+        const sc=document.createElement('div');sc.className='slotctrl';
+        const up=document.createElement('button');up.className='slotup';up.title='Move slot up';
+        up.textContent='\u25b2';up.disabled=slot===1;
+        up.onclick=e=>{e.stopPropagation();moveHubSlot(h,-1);};
+        const dn=document.createElement('button');dn.className='slotdown';dn.title='Move slot down';
+        dn.textContent='\u25bc';dn.disabled=slot===conns.length;
+        dn.onclick=e=>{e.stopPropagation();moveHubSlot(h,1);};
+        sc.appendChild(up);sc.appendChild(dn);r.appendChild(sc);
+      }
       const b=document.createElement('div');b.className='batt';
       b.textContent=(h.battery!=null?h.battery+'%':'--');r.appendChild(b);
       if(h.voltageMv!=null||h.currentMa!=null){
@@ -1239,91 +1850,218 @@ function renderHubs(){
                         (h.currentMa!=null?h.currentMa.toFixed(0)+'mA':'--');
         r.appendChild(vc);
       }
+      if(h.nameChar){const ed=document.createElement('button');ed.className='rename';ed.title='Rename';
+        ed.innerHTML='<svg viewBox="0 0 24 24"><path d="M4 20l4-1L19 8l-3-3L5 16z"/></svg>';
+        ed.onclick=e=>{e.stopPropagation();renameHub(h);};r.appendChild(ed);}
+      if(h.offChar){const pw=document.createElement('button');pw.className='poweroff';pw.title='Power off hub';
+        pw.innerHTML='<svg viewBox="0 0 24 24"><path d="M12 3v9M7 6.5a7 7 0 1 0 10 0"/></svg>';
+        pw.onclick=e=>{e.stopPropagation();powerOffHub(h);};r.appendChild(pw);}
       const k=document.createElement('button');k.className='kill';k.title='Disconnect';
       k.innerHTML='<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
       k.onclick=e=>{e.stopPropagation();disconnect(h);};r.appendChild(k);
-    } else if(!conn){ r.onclick=()=>connect(h.device); }
+    } else if(!atMax){ r.onclick=()=>connect(h.device); }
+    if(!h.connected){const f=document.createElement('button');f.className='forget';f.title='Remove from list';
+      f.innerHTML='<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>';
+      f.onclick=e=>{e.stopPropagation();forgetHub(h);};r.appendChild(f);}
     listEl.appendChild(r);
   });
 }
-function setHubWidget(){const on=connectedHub(),w=document.getElementById('hub');
-  w.classList.toggle('on',!!on);w.querySelector('.state').textContent=on?on.name:'Not connected';}
+function setHubWidget(){
+  const conns=connectedHubs(), w=document.getElementById('hub'), st=w.querySelector('.state');
+  w.classList.toggle('on',conns.length>0);
+  w.dataset.count=String(conns.length);
+  if(conns.length===0){
+    st.textContent='Not connected';
+  }else if(conns.length===1){
+    st.textContent=conns[0].name||'Unnamed hub';
+  }else{
+    st.innerHTML='';
+    conns.forEach((h,idx)=>{
+      const slot=idx+1;
+      const line=document.createElement('div');line.className='hubline';
+      const badge=document.createElement('span');badge.className='hslot';badge.dataset.slot=String(slot);
+      badge.textContent=String(slot);
+      const name=document.createElement('span');name.className='hname';
+      name.textContent=h.name||'Unnamed hub';
+      line.appendChild(badge);line.appendChild(name);st.appendChild(line);
+    });
+  }
+  renderPortTiles();
+  const multi=conns.length>1;
+  if(multi!==lastMultiHub){ lastMultiHub=multi; render(); }
+}
+/* removes a hub that isn't connected from the list. If it is remembered, it is
+   removed from the remembered list too, so auto-reconnect doesn't look for it on the next load. */
+function forgetHub(h){
+  const id=h.device.id;
+  hubs.delete(id);
+  hubOrder=hubOrder.filter(x=>x!==id);
+  let remaining=null;
+  try{
+    const rawList=localStorage.getItem(LAST_HUBS_KEY);
+    if(rawList){
+      const arr=JSON.parse(rawList);
+      if(Array.isArray(arr)){
+        remaining=arr.filter(x=>x&&x.id!==id);
+        if(remaining.length) localStorage.setItem(LAST_HUBS_KEY,JSON.stringify(remaining));
+        else localStorage.removeItem(LAST_HUBS_KEY);
+      }
+    }
+  }catch(e){}
+  try{
+    const raw=localStorage.getItem(LAST_HUB_KEY);
+    if(raw&&JSON.parse(raw).id===id){
+      if(remaining&&remaining.length) localStorage.setItem(LAST_HUB_KEY,JSON.stringify(remaining[0]));
+      else localStorage.removeItem(LAST_HUB_KEY);
+    }
+  }catch(e){}
+  log('removed '+(h.name||id)+' from the list');
+  renderHubs();setHubWidget();
+}
+/* ---- renaming the hub (writes the same Name ID characteristic connect() reads).
+   20 bytes is a conservative hard cap: the factory default "LPF2 Smart Hub 2 I/O"
+   is 20, and 20 is the most one default-MTU BLE write carries. */
+const HUB_NAME_MAX_BYTES=20;
+function validateHubName(name){
+  const n=String(name).trim();
+  if(!n) throw new Error('Name cannot be empty.');
+  if(new TextEncoder().encode(n).length>HUB_NAME_MAX_BYTES)
+    throw new Error('Name is too long (max '+HUB_NAME_MAX_BYTES+' bytes).');
+  return n;
+}
+/* writes, then reads back what the hub reports — some clones accept the write
+   without storing it, so the read-back is the source of truth */
+async function writeHubName(char,name){
+  await char.writeValue(new TextEncoder().encode(name));
+  const got=new TextDecoder().decode(await char.readValue()).replace(/\0+$/,'');
+  if(got!==name) throw new Error('The hub did not accept the new name (it still reports "'+got+'").');
+  return got;
+}
+async function renameHub(h){
+  const input=window.prompt('New name for this Smarthub (max '+HUB_NAME_MAX_BYTES+' bytes):',h.name||'');
+  if(input===null) return;
+  try{
+    const name=await writeHubName(h.nameChar,validateHubName(input));
+    h.name=name;syncRememberedHubs();
+    log(hubLogPrefix(h)+'renamed to '+name);flashBanner('Hub renamed to "'+name+'"');
+  }catch(e){log(hubLogPrefix(h)+'rename failed: '+e.message);flashBanner('Could not rename: '+e.message);}
+  renderHubs();setHubWidget();renderPorts();
+}
+/* ---- remote power off. The hub drops the link as it shuts down, so a failed write on
+   a link that is already gone counts as success. */
+async function writePowerOff(char){ await char.writeValue(new Uint8Array([0])); }
+async function powerOffHub(h){
+  if(!window.confirm('Power off this Smarthub? It must be switched on again by hand.')) return false;
+  haltEverything('hub powering off',h);
+  try{ await writePowerOff(h.offChar); }
+  catch(e){
+    if(h.device.gatt.connected){log(hubLogPrefix(h)+'power off failed: '+e.message);flashBanner('Could not power off: '+e.message);return false;}
+  }
+  log(hubLogPrefix(h)+'power off sent');flashBanner('Smarthub powered off');
+  return true;
+}
 async function connect(device){
   if(!device) return;
-  if(connectedHub()){hintEl.textContent='Disconnect the current Smarthub first.';return;}
+  const prev=hubs.get(device.id);
+  if(prev&&prev.connected) return;
+  if(connectedHubs().length>=MAX_HUBS){
+    setHint('Up to '+MAX_HUBS+' Smarthubs at a time. Disconnect one to choose another.',true);
+    return;
+  }
   if(busy) return; busy=true;renderHubs();
   try{
     log('connecting to '+(device.name||device.id)+' ...');
-    const server=await device.gatt.connect();
+    /* Chrome's gatt.connect() can hang forever after a failed attempt; without a
+       deadline `busy` would never clear and the UI would be stuck. */
+    let timer;
+    const server=await Promise.race([device.gatt.connect(),
+      new Promise((_,rej)=>{timer=setTimeout(()=>rej(new Error('Connection timed out. Switch the hub off and on, then try again.')),connectTimeoutMs);})
+    ]).finally(()=>clearTimeout(timer));
     const svc=await server.getPrimaryService(HUB_SERVICE);
-    let name=device.name;
-    try{const c=await svc.getCharacteristic(C_NAME);
+    let name=device.name,nameChar=null;
+    try{const c=await svc.getCharacteristic(C_NAME);nameChar=c;
       name=new TextDecoder().decode(await c.readValue()).replace(/\0+$/,'');}catch(e){log('name read failed: '+e.message);}
     const h=hubs.get(device.id)||{device};
-    h.device=device;h.name=name;h.connected=true;h.pressed=false;hubs.set(device.id,h);
+    h.device=device;h.name=name;h.nameChar=nameChar;h.connected=true;h.pressed=false;
+    h.io=createHubIO();
+    hubs.set(device.id,h);
+    if(hubOrder.indexOf(device.id)<0) hubOrder.push(device.id);
     await Telemetry.wireButtonBattery(h,svc,server);
-    clearSensors();
     try{
       const io=await server.getPrimaryService(IO_SERVICE);
       h.out=await io.getCharacteristic(C_OUTPUT);
       h.inp=await io.getCharacteristic(C_INPUT);
       h.val=await io.getCharacteristic(C_SENSOR);
       await h.val.startNotifications();
-      h.val.addEventListener('characteristicvaluechanged',onSensorValue);
-      log('I/O characteristics ready');
+      if(!h._onSensor) h._onSensor=ev=>onSensorValue(ev,h);
+      if(h.val.removeEventListener) h.val.removeEventListener('characteristicvaluechanged',h._onSensor);
+      h.val.addEventListener('characteristicvaluechanged',h._onSensor);
+      log(hubLogPrefix(h)+'I/O characteristics ready');
       await Telemetry.wireVoltageCurrent(h,io);
-    }catch(e){log('I/O service unavailable: '+e.message);}
+    }catch(e){log(hubLogPrefix(h)+'I/O service unavailable: '+e.message);}
+    try{h.offChar=await svc.getCharacteristic(C_OFF);}catch(e){h.offChar=null;log(hubLogPrefix(h)+'power-off unavailable: '+e.message);}
     try{const ac=await svc.getCharacteristic(C_ATTACHED);await ac.startNotifications();
-      ac.addEventListener('characteristicvaluechanged',onPortEvent);
-    }catch(e){log('attached-IO unavailable: '+e.message);}
+      if(!h._onPort) h._onPort=ev=>onPortEvent(ev,h);
+      if(ac.removeEventListener) ac.removeEventListener('characteristicvaluechanged',h._onPort);
+      ac.addEventListener('characteristicvaluechanged',h._onPort);
+    }catch(e){log(hubLogPrefix(h)+'attached-IO unavailable: '+e.message);}
     if(!h.wired){h.wired=true;
       device.addEventListener('gattserverdisconnected',()=>{
+        haltEverything('hub disconnected',h);
         h.connected=false;h.pressed=false;h.battery=null;h.voltageMv=null;h.currentMa=null;
-        h.out=null;h.inp=null;h.val=null;
-        clearSensors();
-        log('disconnected: '+(h.name||''));hintEl.textContent='';renderHubs();setHubWidget();});}
-    rememberLastHub(device.id,name);
-    log('connected to '+name);hintEl.textContent='';
-  }catch(e){log('connect failed: '+e.message);hintEl.textContent='Could not connect: '+e.message;
+        h.out=null;h.inp=null;h.val=null;h.nameChar=null;h.offChar=null;
+        hubOrder=hubOrder.filter(id=>id!==device.id);
+        clearSensors(h);
+        log(hubLogPrefix(h)+'disconnected');setHint('',false);renderHubs();setHubWidget();});}
+    syncRememberedHubs();
+    log(hubLogPrefix(h)+'connected');setHint('',false);
+  }catch(e){log('connect failed: '+e.message);setHint('Could not connect: '+e.message,false);
     const h=hubs.get(device.id);if(h)h.connected=false;
-  }finally{busy=false;renderHubs();setHubWidget();}
+    hubOrder=hubOrder.filter(id=>id!==device.id);
+    /* cancel any pending/half-open link so the next attempt starts clean */
+    try{device.gatt.disconnect();}catch(_){}
+  }finally{busy=false;renderHubs();setHubWidget();renderPorts();}
 }
 async function disconnect(h){
-  haltEverything('hub disconnected');
+  haltEverything('hub disconnected',h);
   /* put the LED back before the link goes down, so the next person to pick this
      hub up doesn't find it still showing the last program's colour */
-  try{ if(h.out) await ledSet(LED_IDLE); }
-  catch(e){ log('could not reset the light: '+e.message); }
-  try{if(h.device.gatt.connected)h.device.gatt.disconnect();log('disconnect requested');}
-  catch(e){log('disconnect error: '+e.message);}
+  try{ if(h.out) await ledSet(LED_IDLE,h); }
+  catch(e){ log(hubLogPrefix(h)+'could not reset the light: '+e.message); }
+  try{if(h.device.gatt.connected)h.device.gatt.disconnect();log(hubLogPrefix(h)+'disconnect requested');}
+  catch(e){log(hubLogPrefix(h)+'disconnect error: '+e.message);}
   h.connected=false;h.pressed=false;h.battery=null;h.voltageMv=null;h.currentMa=null;
-  h.out=null;h.inp=null;h.val=null;
-  clearSensors();
-  hintEl.textContent='';renderHubs();setHubWidget();
+  h.out=null;h.inp=null;h.val=null;h.offChar=null;
+  if(h.device&&h.device.id) hubOrder=hubOrder.filter(id=>id!==h.device.id);
+  clearSensors(h);
+  setHint('',false);renderHubs();setHubWidget();render();
 }
 async function search(){
-  if(connectedHub()){hintEl.textContent='Disconnect the current Smarthub first.';return;}
+  if(connectedHubs().length>=MAX_HUBS){
+    setHint('Up to '+MAX_HUBS+' Smarthubs at a time. Disconnect one to choose another.',true);
+    return;
+  }
   const cap=capabilities();
-  if(!cap.secure){hintEl.textContent='Serve this page over https:// or http://localhost.';return;}
-  if(!cap.bt){hintEl.textContent='Web Bluetooth is not available in this browser.';return;}
+  if(!cap.secure){setHint('Serve this page over https:// or http://localhost.',false);return;}
+  if(!cap.bt){setHint('Web Bluetooth is not available in this browser.',false);return;}
   if(cap.scan) return liveScan();
-  hintEl.textContent='Chrome will show its own list of nearby Smarthubs.';
+  setHint('Chrome will show its own list of nearby Smarthubs.',false);
   try{const device=await navigator.bluetooth.requestDevice({
       filters:[{services:[HUB_SERVICE]}],
       optionalServices:[IO_SERVICE,'battery_service','device_information']});
     if(!hubs.has(device.id))hubs.set(device.id,{device,name:device.name,connected:false,pressed:false});
     renderHubs();connect(device);
-  }catch(e){log('picker cancelled/failed: '+e.message);hintEl.textContent='';}
+  }catch(e){log('picker cancelled/failed: '+e.message);setHint('',false);}
 }
 async function liveScan(){
   if(scanning){scanning.stop();scanning=null;}
-  hintEl.textContent='Scanning for Smarthubs\u2026';
+  setHint('Scanning for Smarthubs\u2026',false);
   try{navigator.bluetooth.addEventListener('advertisementreceived',onAdvert);
     scanning=await navigator.bluetooth.requestLEScan({filters:[{services:[HUB_SERVICE]}],keepRepeatedDevices:true});
     log('live scan started');
     setTimeout(()=>{if(scanning){scanning.stop();scanning=null;log('scan stopped');
-      hintEl.textContent='Scan finished. Press search to look again.';}},20000);
-  }catch(e){log('requestLEScan failed: '+e.message);hintEl.textContent='Live scanning refused; using Chrome\u2019s picker.';}
+      setHint('Scan finished. Press search to look again.',false);}},20000);
+  }catch(e){log('requestLEScan failed: '+e.message);setHint('Live scanning refused; using Chrome\u2019s picker.',false);}
 }
 function onAdvert(e){
   const h=hubs.get(e.device.id)||{device:e.device,connected:false,pressed:false};
@@ -1348,5 +2086,8 @@ document.getElementById('scrim').onclick=closePanel;   /* tapping the canvas clo
 refreshBtn.onclick=search;
 document.getElementById('diagtoggle').onclick=()=>document.getElementById('diagwrap').classList.toggle('closed');
 document.getElementById('copylog').onclick=copyLog;
+restoreProgram();
+restoreCustomSound();
+drawTray();render();
 capabilities();renderHubs();
 autoReconnect();
