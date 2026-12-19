@@ -63,7 +63,8 @@ by `npm run build:recipes` (same script as `recipes/manifest.json`, see
 [recipes-page.md](recipes-page.md)); `test/recipes.test.js` fails if it is stale. Programs
 are opened from a JSON string, so the embedded copy is never mutated.
 
-Pictures are *not* embedded (4 MB): they load from `recipes/<name>.png` and are hidden if
-missing, so in the standalone build or the Android app the preview shows text only.
+The `recipes/*-board.jpg` and `recipes/*-model.jpg` previews are embedded as data URIs
+in the standalone build and bundled into `www/recipes/` for the Android and iOS mobile apps;
+if a picture is missing it is hidden cleanly.
 Tests: `test/recipe-picker.test.js`. The visual layout was checked in Chromium at desktop and
 phone width only.

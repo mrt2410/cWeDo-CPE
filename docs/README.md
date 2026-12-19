@@ -36,10 +36,12 @@ to ship it. Start with [architecture.md](architecture.md) for the overall code l
 
 ## Shipping
 
-- [android-apk-build.md](android-apk-build.md) — building the Android APK (Docker +
+- [android-apk-build.md](android-apk-build.md) — building the Android APK (GitHub Actions CI + Docker +
   Capacitor), and the native BLE/file shims it needs.
+- [ios-build.md](ios-build.md) — building the unsigned iOS Simulator app on GitHub Actions.
 - [github-pages-deployment.md](github-pages-deployment.md) — the tagged-release
   pipeline that publishes the live site on GitHub Pages.
+- [releases/v1.2.0.md](releases/v1.2.0.md) — curated release notes for `v1.2.0`.
 - [recipes-page.md](recipes-page.md) — the recipes gallery page (`recipes/`): auto-discovery, JSON viewer, and how it is deployed.
 - [open-menu.md](open-menu.md) — the Open button menu (Device / Recipe) and the recipe picker: list + preview, hardware filter buttons, embedded `data/recipes.js`.
 - [standalone-build.md](standalone-build.md) — bundling the split app back into one

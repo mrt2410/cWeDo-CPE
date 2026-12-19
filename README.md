@@ -127,7 +127,11 @@ Android device still in use. Built against API 36 (compile/target SDK).
 Confirmed working (Bluetooth + Save/Open) on a Samsung Galaxy Tab A (2018,
 Android 8.1/9).
 
-Requires Docker. From the repo root:
+Pushing a version tag (`v*`) builds the APK automatically in GitHub Actions and
+attaches `cwedo-cpe-debug.apk` to that GitHub Release (that's the
+[Download](#download) link above), or you can trigger it manually from the
+[Actions tab](https://github.com/mrt2410/cWeDo-CPE/actions/workflows/build-android.yml).
+To build it locally instead, Docker is all you need — from the repo root:
 
 ```bash
 docker compose build android-build

@@ -1,0 +1,102 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch: {}
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Setup Java 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Install Android SDK components
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Copy web assets into mobile/www
+        run: |
+          set -euo pipefail
+          rm -rf mobile/www
+          mkdir -p mobile/www/recipes
+          cp -rL index.html favicon.ico css js data mobile/www/
+          cp recipes/*.jpg mobile/www/recipes/
+
+      - name: Install Capacitor CLI + plugins
+        working-directory: mobile
+        run: npm ci
+
+      - name: Vendor Capacitor core + BluetoothLe + Filesystem plugin bundles
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          mkdir -p www/vendor
+          cp node_modules/@capacitor/core/dist/capacitor.js www/vendor/capacitor-core.js
+          cp node_modules/@capacitor-community/bluetooth-le/dist/plugin.js www/vendor/bluetooth-le-plugin.js
+          { echo 'var synapse={exposeSynapse:function(){}};'; cat node_modules/@capacitor/filesystem/dist/plugin.js; } \
+            > www/vendor/filesystem-plugin.js
+          sed -i \
+            's#<script src="js/ble/capacitor-ble-shim.js"></script>#<script src="vendor/capacitor-core.js"></script>\n<script src="vendor/bluetooth-le-plugin.js"></script>\n<script src="vendor/filesystem-plugin.js"></script>\n<script src="js/ble/capacitor-ble-shim.js"></script>#' \
+            www/index.html
+
+      - name: Create and sync Android project
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          npx cap add android
+          npx cap sync android
+
+      - name: Stamp Android version from APP_VERSION
+        run: |
+          node -e '
+            const fs = require("fs");
+            const appJs = fs.readFileSync("js/app.js", "utf8");
+            const m = appJs.match(/APP_VERSION\s*=\s*["\x27](\d+)\.(\d+)\.(\d+)["\x27]/);
+            if (!m) throw new Error("Could not parse APP_VERSION from js/app.js");
+            const versionName = `${m[1]}.${m[2]}.${m[3]}`;
+            const versionCode = Number(m[1]) * 10000 + Number(m[2]) * 100 + Number(m[3]);
+            const gradlePath = "mobile/android/app/build.gradle";
+            let gradle = fs.readFileSync(gradlePath, "utf8");
+            gradle = gradle
+              .replace(/versionCode\s+\d+/, `versionCode ${versionCode}`)
+              .replace(/versionName\s+"[^"]*"/, `versionName "${versionName}"`);
+            fs.writeFileSync(gradlePath, gradle);
+            console.log(`Stamped Android versionName=${versionName}, versionCode=${versionCode}`);
+          '
+
+      - name: Build debug APK
+        working-directory: mobile/android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Stage APK
+        run: |
+          mkdir -p release
+          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk release/cwedo-cpe-debug.apk
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: cwedo-cpe-debug
+          path: release/cwedo-cpe-debug.apk
+          if-no-files-found: error

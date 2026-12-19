@@ -1,0 +1,101 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: package-lock.json
+
+      - name: Install dev dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+  build-standalone:
+    uses: ./.github/workflows/build-standalone.yml
+
+  build-android:
+    uses: ./.github/workflows/build-android.yml
+
+  build-ios:
+    uses: ./.github/workflows/build-ios.yml
+
+  publish:
+    needs: [test, build-standalone, build-android, build-ios]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify release assets exist
+        run: |
+          set -euo pipefail
+          ls -lh release-assets/
+          test -f release-assets/cwedo-cpe-standalone.html
+          test -f release-assets/cwedo-cpe-debug.apk
+          test -f release-assets/cwedo-cpe-ios-simulator.app.zip
+
+      - name: Detect curated release notes
+        id: notes
+        run: |
+          set -euo pipefail
+          NOTES_FILE="docs/releases/${GITHUB_REF_NAME}.md"
+          if [ -f "$NOTES_FILE" ]; then
+            echo "has_notes=true" >> "$GITHUB_OUTPUT"
+            echo "path=$NOTES_FILE" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_notes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish GitHub Release (curated notes)
+        if: steps.notes.outputs.has_notes == 'true'
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          name: ${{ github.ref_name }}
+          body_path: ${{ steps.notes.outputs.path }}
+          files: |
+            release-assets/cwedo-cpe-standalone.html
+            release-assets/cwedo-cpe-debug.apk
+            release-assets/cwedo-cpe-ios-simulator.app.zip
+
+      - name: Publish GitHub Release (auto-generated notes)
+        if: steps.notes.outputs.has_notes != 'true'
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            release-assets/cwedo-cpe-standalone.html
+            release-assets/cwedo-cpe-debug.apk
+            release-assets/cwedo-cpe-ios-simulator.app.zip

@@ -1313,7 +1313,7 @@ stageEl().addEventListener('wheel',ev=>{
   setZoom(ev.deltaY<0?16:-16);
 },{passive:false});
 addEventListener('resize',()=>{drawTray();paintDisplay();});
-const APP_VERSION='1.1.0';
+const APP_VERSION='1.2.0';
 splashVersion.textContent=versionTag.textContent='v'+APP_VERSION;
 addEventListener('load',()=>setTimeout(()=>splash.classList.add('gone'),900));
 /* Browser check: without Web Bluetooth (Firefox, Safari, iOS) a hub can't be

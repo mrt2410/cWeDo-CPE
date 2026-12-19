@@ -5,8 +5,9 @@ cd /workspace/mobile
 
 echo "==> Copying web assets into mobile/www"
 rm -rf www
-mkdir -p www
+mkdir -p www/recipes
 cp -rL /workspace/index.html /workspace/favicon.ico /workspace/css /workspace/js /workspace/data www/
+cp /workspace/recipes/*.jpg www/recipes/
 
 echo "==> Installing Capacitor CLI"
 npm install
@@ -41,6 +42,23 @@ fi
 
 echo "==> Syncing web assets into the Android project"
 npx cap sync android
+
+echo "==> Stamping Android version from APP_VERSION"
+node -e '
+  const fs = require("fs");
+  const appJs = fs.readFileSync("/workspace/js/app.js", "utf8");
+  const m = appJs.match(/APP_VERSION\s*=\s*["\x27](\d+)\.(\d+)\.(\d+)["\x27]/);
+  if (!m) throw new Error("Could not parse APP_VERSION from /workspace/js/app.js");
+  const versionName = `${m[1]}.${m[2]}.${m[3]}`;
+  const versionCode = Number(m[1]) * 10000 + Number(m[2]) * 100 + Number(m[3]);
+  const gradlePath = "android/app/build.gradle";
+  let gradle = fs.readFileSync(gradlePath, "utf8");
+  gradle = gradle
+    .replace(/versionCode\s+\d+/, `versionCode ${versionCode}`)
+    .replace(/versionName\s+"[^"]*"/, `versionName "${versionName}"`);
+  fs.writeFileSync(gradlePath, gradle);
+  console.log(`Stamped Android versionName=${versionName}, versionCode=${versionCode}`);
+'
 
 echo "==> Building debug APK"
 cd android

@@ -127,17 +127,33 @@ a packaging difference:
   root-owned.
 - `docker/build-android.sh` (the container's entrypoint):
   1. copies `index.html` (following the symlink to `cWeDo CPE v1.0.html`),
-     `css/`, `js/`, `data/` into `mobile/www/` — this is the web content
-     Capacitor bundles into the app, fully offline (no server needed at
-     runtime).
+     `favicon.ico`, `css/`, `js/`, `data/`, and `recipes/*.jpg` into `mobile/www/`
+     — this is the web content Capacitor bundles into the app, fully offline
+     (including the recipe picker's model and whiteboard previews).
   2. installs the Capacitor CLI + the BLE and Filesystem plugins, then
      vendors the three browser bundles described above into
      `mobile/www/vendor/` and inserts their `<script>` tags into the copied
      `www/index.html`.
   3. runs `npx cap add android` the first time (generates the native Android
      project under `mobile/android/`) or `npx cap sync android` on later runs.
-  4. runs `./gradlew assembleDebug` to produce the APK.
-  5. copies it to `/output`, which `docker-compose.yml` mounts to `release/`.
+  4. stamps `versionName` and `versionCode` (`major*10000 + minor*100 + patch`)
+     in `mobile/android/app/build.gradle` from `APP_VERSION` in `js/app.js`.
+  5. runs `./gradlew assembleDebug` to produce the APK.
+  6. copies it to `/output`, which `docker-compose.yml` mounts to `release/`.
+
+## CI (GitHub Actions)
+
+[`.github/workflows/build-android.yml`](../.github/workflows/build-android.yml)
+runs the same Capacitor/Gradle build directly on an `ubuntu-latest` runner (no
+Docker layer needed), using Node 22, Temurin JDK 21, and Android SDK platform 36
+/ build-tools 36.0.0:
+
+- Runs automatically as part of [`.github/workflows/release.yml`](../.github/workflows/release.yml)
+  when a `v*` tag is pushed, which attaches `cwedo-cpe-debug.apk` to that tag's
+  GitHub Release alongside the standalone bundle and iOS Simulator app.
+- Can be triggered manually on any branch via **Actions → Build Android APK →
+  Run workflow** (`workflow_dispatch`), uploading `cwedo-cpe-debug` as a workflow
+  artifact.
 - `mobile/capacitor.config.json` sets the app id (`org.wedocpe.app`) and
   display name (`cWeDo CPE`) — chosen brand-free since this is a community
   project.

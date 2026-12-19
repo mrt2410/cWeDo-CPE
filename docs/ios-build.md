@@ -17,16 +17,17 @@ downloadable artifact (`cwedo-cpe-ios-simulator`) — requires being logged
 into GitHub, and expires after 90 days (GitHub's default artifact
 retention).
 
-Pushing a `v*` tag (the same trigger [build-standalone.yml](../.github/workflows/build-standalone.yml)
-uses) instead **attaches `cwedo-cpe-ios-simulator.app.zip` to that GitHub
-Release** as a permanent, public asset — same mechanism as the Android APK
-and standalone bundle, no login needed to download. It's still the same
-Simulator-only unsigned build either way; see below.
+Pushing a `v*` tag triggers [`.github/workflows/release.yml`](../.github/workflows/release.yml),
+which calls this workflow alongside the standalone and Android builds, then
+**attaches `cwedo-cpe-ios-simulator.app.zip` to that GitHub Release** as a
+permanent, public asset with release notes from `docs/releases/<tag>.md` — no
+login needed to download. It's still the same Simulator-only unsigned build
+either way; see below.
 
 ## What this does and doesn't prove
 
-The workflow mirrors `docker/build-android.sh`: copies `index.html`/`css`/
-`js`/`data` into `mobile/www`, vendors the same platform-agnostic
+The workflow mirrors `docker/build-android.sh`: copies `index.html`/`favicon.ico`/
+`css`/`js`/`data` plus `recipes/*.jpg` into `mobile/www`, vendors the same platform-agnostic
 `@capacitor/core` + `@capacitor-community/bluetooth-le` +
 `@capacitor/filesystem` browser bundles, adds the
 `NSBluetoothAlwaysUsageDescription` Info.plist entry the BLE plugin needs

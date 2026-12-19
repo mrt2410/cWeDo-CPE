@@ -42,13 +42,15 @@ already run and populated globals — see architecture.md.
 ## CI
 
 [`.github/workflows/build-standalone.yml`](../.github/workflows/build-standalone.yml)
-runs the same build:
+runs the same build and uploads `cwedo-cpe-standalone.html` as a workflow artifact:
 
-- On a `vX.Y.Z` tag push (same trigger as `deploy-pages.yml`), it attaches
-  `cwedo-cpe-standalone.html` to that tag's GitHub Release (creating the release if it
-  doesn't already exist).
-- On manual `workflow_dispatch` runs, it uploads the file as a downloadable workflow
-  artifact instead, for testing the build without cutting a release.
+- On a `vX.Y.Z` tag push, [`.github/workflows/release.yml`](../.github/workflows/release.yml)
+  runs tests plus all three build workflows (`build-standalone.yml`,
+  `build-android.yml`, `build-ios.yml`) in parallel and creates the GitHub Release
+  atomically with all three assets and release notes from `docs/releases/<tag>.md`
+  (falling back to GitHub's generated notes when no file exists).
+- On manual `workflow_dispatch` runs, `build-standalone.yml` uploads the file as a
+  downloadable workflow artifact for testing without cutting a release.
 
 ## Testing / verification
 
