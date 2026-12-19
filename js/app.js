@@ -133,7 +133,34 @@ function buildSeq(items,x,y,s,ctx,stack,inLoop){
       w+=S[it.key].w*s;
     } else {
       const m=S[it.key];
-      at(blockEl(it.key,s,it.letter),x+w,y+(BH-m.h)*s,{type:'item',arr:items,index:idx,stack});
+      const bel=blockEl(it.key,s,it.letter);
+      if(ctx.anchors&&stack&&stack.items===items&&idx===0&&STARTS.has(it.key)){
+        const slot=stackHubSlot(stack);
+        const showHub=(typeof connectedHubs==='function'&&connectedHubs().length>1)||slot>1;
+        if(showHub){
+          const sb=document.createElement('button');
+          sb.type='button';sb.className='stackhub';sb.dataset.slot=String(slot);
+          sb.textContent='#'+slot;
+          sb.title='Hub #'+slot+' (tap to switch)';
+          sb.__stack=stack;
+          bel.appendChild(sb);
+        }
+      }
+      if(ctx.anchors&&stack&&MOTOR_BLOCKS.has(it.key)){
+        const slot=stackHubSlot(stack);
+        const targetHub=typeof hubForSlot==='function'?hubForSlot(slot):undefined;
+        const port=motorBlockPort(it);
+        const showPort=(targetHub&&hasTwoMotors(targetHub))||port!=null;
+        if(showPort){
+          const mp=document.createElement('button');
+          mp.type='button';mp.className='motorport';mp.dataset.mport=port?String(port):'all';
+          mp.textContent=port?'P'+port:'1+2';
+          mp.title=port?('Motor port '+port+' (tap to switch)'):'Both motor ports (tap to switch)';
+          mp.__item=it;mp.__stack=stack;
+          bel.appendChild(mp);
+        }
+      }
+      at(bel,x+w,y+(BH-m.h)*s,{type:'item',arr:items,index:idx,stack});
       if(SOCKETED.has(it.key)){
         const sx=x+w+m.w*s/2;
         if(ctx.anchors) ctx.anchors.push({kind:'socket',item:it,x:sx,y:y+BH*s});
@@ -406,6 +433,35 @@ addEventListener('pointerdown',ev=>{
              sx:ev.clientX,sy:ev.clientY,pt:ev.pointerType,t0:Date.now()};
     lastX=ev.clientX;lastY=ev.clientY;return;
   }
+  const sh=ev.target.closest('.stackhub');
+  if(sh&&sh.__stack&&document.getElementById('sheet').contains(sh)){
+    ev.preventDefault();ev.stopPropagation();
+    const st=sh.__stack;
+    stopStack(st);
+    const maxSlot=Math.max(1,Math.min(MAX_HUBS,connectedHubs().length));
+    const cur=stackHubSlot(st);
+    const next=cur>=maxSlot?1:cur+1;
+    if(next===1) delete st.hub; else st.hub=next;
+    log('stack assigned to Hub #'+next);
+    render();return;
+  }
+  const mp=ev.target.closest('.motorport');
+  if(mp&&mp.__item&&document.getElementById('sheet').contains(mp)){
+    ev.preventDefault();ev.stopPropagation();
+    const it=mp.__item, st=mp.__stack;
+    if(st) stopStack(st);
+    const targetHub=st&&typeof hubForSlot==='function'?hubForSlot(stackHubSlot(st)):undefined;
+    if(!(targetHub&&hasTwoMotors(targetHub))){
+      delete it.port;
+      log('motor port reset to both ports');
+    }else{
+      const cur=motorBlockPort(it);
+      const next=cur==null?1:(cur===1?2:null);
+      if(next==null) delete it.port; else it.port=next;
+      log('motor port set to '+(next?'P'+next:'both ports'));
+    }
+    render();return;
+  }
   const el=ev.target.closest('.blk');
   if(el&&el.__ref&&document.getElementById('sheet').contains(el)){
     pending={from:'sheet',el,ref:el.__ref,rect:el.getBoundingClientRect(),
@@ -474,7 +530,9 @@ function beginDrag(ev){
       payload={kind:'input',key:it0.key,value:it0.value};
     }else{
       isArch=!!(it0&&it0.t==='r');
+      const keepHub=ref.stack&&ref.stack.items===ref.arr&&ref.index===0?ref.stack.hub:undefined;
       payload={kind:'chain',items:ref.arr.splice(ref.index)};
+      if(keepHub>1) payload.hub=keepHub;
     }
     if(ref.stack&&ref.stack.items===ref.arr&&ref.arr.length===0)
       stacks=stacks.filter(x=>x!==ref.stack);
@@ -504,7 +562,7 @@ function handleTap(p){
   if(it.key==='StartBlock'){ runStack(ref.stack); }
   /* same path as a real key press, so every block with that letter runs */
   else if(it.key==='StartOnKeyPressBlock'){ triggerKey(it.letter||'A'); }
-  else if(it.key==='StartOnButtonPressBlock'){ triggerButtonPress(); }
+  else if(it.key==='StartOnButtonPressBlock'){ runStack(ref.stack); }
 }
 /* ---- editing an input's value ---- */
 let editing=null, edBuf='';
@@ -937,7 +995,9 @@ function finishDrag(cx,cy){
         ? [{t:'i',key:drag.payload.key,value:drag.payload.value}]
         : drag.payload.items;
       const sc=scale();
-      stacks.push({id:uid++,x:Math.max(10,p.x/sc),y:Math.max(10+ARCH_TOP,p.y/sc),items});
+      const st={id:uid++,x:Math.max(10,p.x/sc),y:Math.max(10+ARCH_TOP,p.y/sc),items};
+      if(drag.payload.hub>1) st.hub=drag.payload.hub;
+      stacks.push(st);
     }
   }
   ghost.style.display='none';ghost.innerHTML='';
@@ -1211,9 +1271,9 @@ document.getElementById('openfile').onchange=e=>{
   if(file) handleOpenFile(file);
 };
 
-restoreProgram();
-restoreCustomSound();
-drawTray();render();
+/* Boot calls (restoreProgram/restoreCustomSound/drawTray/render) live at the
+   bottom of this file so every const/let binding (including hubs/hubOrder) is
+   initialized before the first render(). */
 
 
 /* ================= Stage 2: Bluetooth ================= */
@@ -1246,6 +1306,10 @@ function hubSlot(h){
   const idx=connectedHubs().indexOf(h);
   return idx>=0?idx+1:0;
 }
+function hubForSlot(slot){
+  return slot>=1?connectedHubs()[slot-1]:undefined;
+}
+let lastMultiHub=false;
 function reorderHubSlot(fromIdx,toIdx){
   const list=connectedHubs();
   const ids=list.map(x=>x.device&&x.device.id).filter(Boolean);
@@ -1254,7 +1318,7 @@ function reorderHubSlot(fromIdx,toIdx){
   ids.splice(toIdx,0,moved);
   hubOrder=ids;
   syncRememberedHubs();
-  renderHubs();setHubWidget();renderPorts();
+  renderHubs();setHubWidget();renderPorts();render();
 }
 function moveHubSlot(h,delta){
   const list=connectedHubs();
@@ -1554,6 +1618,8 @@ function setHubWidget(){
     });
   }
   renderPortTiles();
+  const multi=conns.length>1;
+  if(multi!==lastMultiHub){ lastMultiHub=multi; render(); }
 }
 /* removes a hub that isn't connected from the list. If it is remembered, it is
    removed from the remembered list too, so auto-reconnect doesn't look for it on the next load. */
@@ -1672,6 +1738,7 @@ async function connect(device){
     }catch(e){log(hubLogPrefix(h)+'attached-IO unavailable: '+e.message);}
     if(!h.wired){h.wired=true;
       device.addEventListener('gattserverdisconnected',()=>{
+        haltEverything('hub disconnected',h);
         h.connected=false;h.pressed=false;h.battery=null;h.voltageMv=null;h.currentMa=null;
         h.out=null;h.inp=null;h.val=null;h.nameChar=null;h.offChar=null;
         hubOrder=hubOrder.filter(id=>id!==device.id);
@@ -1698,7 +1765,7 @@ async function disconnect(h){
   h.out=null;h.inp=null;h.val=null;h.offChar=null;
   if(h.device&&h.device.id) hubOrder=hubOrder.filter(id=>id!==h.device.id);
   clearSensors(h);
-  setHint('',false);renderHubs();setHubWidget();
+  setHint('',false);renderHubs();setHubWidget();render();
 }
 async function search(){
   if(connectedHubs().length>=MAX_HUBS){
@@ -1750,5 +1817,8 @@ document.getElementById('scrim').onclick=closePanel;   /* tapping the canvas clo
 refreshBtn.onclick=search;
 document.getElementById('diagtoggle').onclick=()=>document.getElementById('diagwrap').classList.toggle('closed');
 document.getElementById('copylog').onclick=copyLog;
+restoreProgram();
+restoreCustomSound();
+drawTray();render();
 capabilities();renderHubs();
 autoReconnect();

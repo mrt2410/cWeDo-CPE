@@ -26,7 +26,7 @@ const DEFAULT_COLOUR=9;    /* placeholder until an input carries a value */
 
 /* unit is 0, not SI: this is an output, so nothing is being scaled for reading */
 async function ledSetMode(mode,h){
-  const target=h||activeHub();
+  const target=h===undefined?activeHub():h;
   if(!target||!target.inp) return;
   const data=new Uint8Array(inputFormat(LED_PORT,DEV_RGB_LIGHT,mode,0));
   try{
@@ -37,7 +37,7 @@ async function ledSetMode(mode,h){
 }
 
 async function ledSet(idx,h){
-  const target=h||activeHub();
+  const target=h===undefined?activeHub():h;
   const i=Math.max(0,Math.min(10,Math.round(idx)));
   await ledSetMode(0,target);
   log(hubLogPrefix(target)+'light -> '+i+' ('+LED_NAMES[i]+')');
@@ -45,7 +45,7 @@ async function ledSet(idx,h){
 }
 
 async function ledSetRGB(r,g,b,h){
-  const target=h||activeHub();
+  const target=h===undefined?activeHub():h;
   const clamp=v=>Math.max(0,Math.min(255,Math.round(v)));
   const bytes=[LED_PORT,0x04,3,clamp(r),clamp(g),clamp(b)];
   await ledSetMode(1,target);
@@ -55,13 +55,14 @@ async function ledSetRGB(r,g,b,h){
 
 const RgbLight={
   async execLight(it,r){
+    const h=runnerHub(r);
     if(it.customRGB){
-      await ledSetRGB(it.customRGB.r,it.customRGB.g,it.customRGB.b);
+      await ledSetRGB(it.customRGB.r,it.customRGB.g,it.customRGB.b,h);
       await sleep(STEP,r); return;
     }
-    const c=inputNumber(it,DEFAULT_COLOUR);
-    if(c==null) log('Light skipped — no input attached');
-    else await ledSet(c);
+    const c=inputNumber(it,DEFAULT_COLOUR,h);
+    if(c==null) log(hubLogPrefix(h)+'Light skipped — no input attached');
+    else await ledSet(c,h);
     await sleep(STEP,r);
   }
 };

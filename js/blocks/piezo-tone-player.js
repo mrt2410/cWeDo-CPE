@@ -75,11 +75,12 @@ const PIEZO_PREVIEW_MS=500;
 
 const PiezoTonePlayer={
   async execPlay(it,r){
-    const secs=inputNumber(it,1)??1;
+    const h=runnerHub(r);
+    const secs=inputNumber(it,1,h)??1;
     const note=it.note||'A', octave=it.octave||4;
-    await playTone(note,octave,secs*1000);
+    await playTone(note,octave,secs*1000,h);
     try{ await sleep(secs*1000,r); }
-    finally{ if(r.stop) stopTone(); }
+    finally{ if(r.stop) stopTone(h); }
   },
   /* tone picker's Play button: hear the selected note without sending a BLE
      command — there may not even be a hub connected while building a program */

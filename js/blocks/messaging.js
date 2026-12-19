@@ -22,10 +22,12 @@ function triggerKey(letter){
   if(n) log('key "'+letter+'" pressed — '+n+' program'+(n===1?'':'s')+' started');
 }
 function triggerButtonPress(h){
+  const slot=h&&typeof hubSlot==='function'?hubSlot(h):0;
   let n=0;
   stacks.forEach(st=>{
     const head=st.items[0];
     if(head&&head.t==='b'&&head.key==='StartOnButtonPressBlock'){
+      if(slot>0&&stackHubSlot(st)!==slot) return;
       n++; runStack(st);
     }
   });

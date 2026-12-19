@@ -27,9 +27,11 @@ what is plugged into each hub's external ports, 1 and 2. Issues #3 and #13.
   and `.ptile img` sets `min-width:0;min-height:0` alongside `max-width:90%;max-height:90%` so
   nearly square sprites (`MotorPowerBlock`, `182×179`) scale to fit the tile height without
   clipping.
-- **Scope:** only ports 1 and 2. Hub-internal devices (RGB light, piezo, voltage/current)
-  are not shown. Recognised types are the same three as the rest of the app
-  (`DEV_MOTOR`, `DEV_TILT`, `DEV_DISTANCE`); add a new type to `PORT_KINDS`/`PORT_SPRITES`.
+- **Scope:** only ports 1 and 2 (the external ports). Hub-internal port broadcasts on ports
+  3–6 (`20` voltage, `21` current, `22` piezo, `23` RGB light) are logged as internal devices
+  and never added to `io.motors` or `io.portDevices`. Recognised external types are the same
+  three as the rest of the app (`DEV_MOTOR`, `DEV_TILT`, `DEV_DISTANCE`); add a new type to
+  `PORT_KINDS`/`PORT_SPRITES`.
 
 ## Testing
 

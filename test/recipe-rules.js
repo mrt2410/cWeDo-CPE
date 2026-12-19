@@ -2,6 +2,8 @@
    program file must follow, checked against the app's own tables. */
 const KEY_CHARS = new Set("1234567890qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM");
 const NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const MOTOR_KEYS = new Set(["MotorPowerBlock", "MotorThisWayBlock", "MotorThatWayBlock",
+  "MotorOffBlock", "MotorOnForBlock", "MotorBrakeBlock"]);
 
 
 function validateProgram(data, t) {
@@ -27,6 +29,10 @@ function validateProgram(data, t) {
       if (it.letter != null && (it.key !== "StartOnKeyPressBlock" || !KEY_CHARS.has(it.letter))) errors.push(`${at}: bad letter`);
       if (it.note != null && (it.key !== "PlayToneBlock" || !NOTES.includes(it.note))) errors.push(`${at}: bad note`);
       if (it.octave != null && (it.key !== "PlayToneBlock" || !Number.isInteger(it.octave) || it.octave < 1 || it.octave > 6)) errors.push(`${at}: bad octave`);
+      if (it.port != null) {
+        const motors = t.MOTOR_BLOCKS || MOTOR_KEYS;
+        if (!motors.has(it.key) || (it.port !== 1 && it.port !== 2)) errors.push(`${at}: bad motor port`);
+      }
       if (it.customRGB != null) {
         const c = it.customRGB;
         if (it.key !== "LightBlock" || ![c.r, c.g, c.b].every((v) => Number.isInteger(v) && v >= 0 && v <= 255)) errors.push(`${at}: bad customRGB`);
@@ -38,6 +44,7 @@ function validateProgram(data, t) {
     if (!Number.isInteger(st.id) || ids.has(st.id)) errors.push(`${at}: id missing or duplicated`);
     ids.add(st.id);
     if (typeof st.x !== "number" || typeof st.y !== "number") errors.push(`${at}: x/y must be numbers`);
+    if (st.hub != null && ![1, 2, 3].includes(st.hub)) errors.push(`${at}: bad hub slot`);
     if (!Array.isArray(st.items) || st.items.length === 0) { errors.push(`${at}: items empty`); return; }
     if (st.items[0].t !== "b" || !t.STARTS.has(st.items[0].key)) errors.push(`${at}: must begin with a Start block`);
     checkSeq(st.items, `${at}.items`, false);

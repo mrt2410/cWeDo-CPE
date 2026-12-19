@@ -69,8 +69,12 @@ function mkItem(k){
    ("sensor value") reports for whichever device is attached to whichever
    port, so the port-to-device dispatch has to live somewhere that can see
    both — that's here, not in either device file. */
+const MOTOR_BLOCKS=new Set(['MotorPowerBlock','MotorThisWayBlock','MotorThatWayBlock',
+  'MotorOffBlock','MotorOnForBlock','MotorBrakeBlock']);
+const motorBlockPort=it => it&&(it.port===1||it.port===2)?it.port:null;
 const DEV_MOTOR=1, DEV_TILT=34, DEV_DISTANCE=35;
 const DEV_NAMES={1:'motor',34:'tilt sensor',35:'distance sensor'};
+const INTERNAL_DEV_NAMES={20:'voltage sensor',21:'current sensor',22:'piezo',23:'RGB light'};
 const EDGE_MS=400;      /* how long a change stays lit in the readout */
 const EDGE_KEYS =['AnyTilt','AnyDistanceChange','DistanceChangeCloser','DistanceChangeFurther',
                   'SoundSensorInput'];
@@ -88,13 +92,24 @@ function createHubIO(){
     events:newEvents(),
     motors:[],
     portDevices:{},
-    motorState:{power:null,dir:null}
+    motorState:{power:null,dir:null},
+    motorPorts:{1:{power:null,dir:null},2:{power:null,dir:null}}
   };
+}
+function hasTwoMotors(h){
+  const io=ensureHubIO(h);
+  return io.portDevices[1]===DEV_MOTOR&&io.portDevices[2]===DEV_MOTOR;
 }
 const fallbackIO=createHubIO();
 function activeHub(){ return typeof connectedHub==='function' ? connectedHub() : undefined; }
+function stackHubSlot(stack){ return stack&&[1,2,3].includes(stack.hub)?stack.hub:1; }
+function runnerHub(r){
+  if(!r||!r.hubSlot) return activeHub();
+  if(typeof hubForSlot==='function') return hubForSlot(r.hubSlot)||null;
+  return r.hubSlot===1?(activeHub()||null):null;
+}
 function ensureHubIO(h){ if(!h) return fallbackIO; if(!h.io) h.io=createHubIO(); return h.io; }
-function activeIO(h){ return ensureHubIO(h||activeHub()); }
+function activeIO(h){ return ensureHubIO(h===undefined?activeHub():h); }
 function hubLogPrefix(h){
   if(!h) return '';
   return '['+(h.name||'hub')+'] ';
@@ -108,6 +123,7 @@ function clearSensors(h){
   Tilt.reset(io); Motion.reset(io);
   io.motors=[]; io.events=newEvents(); io.portDevices={};
   io.motorState={power:null,dir:null};
+  io.motorPorts={1:{power:null,dir:null},2:{power:null,dir:null}};
   renderPorts();
 }
 
@@ -116,7 +132,7 @@ const inputFormat=(port,type,mode,unit)=>
   [0x01,0x02,port,type,mode,0x01,0x00,0x00,0x00,unit,0x01];
 
 async function configurePort(port,type,h){
-  const target=h||activeHub();
+  const target=h===undefined?activeHub():h;
   if(!target||!target.inp) return;
   const bytes = type===DEV_TILT     ? inputFormat(port,DEV_TILT,1,2)      /* direction, SI */
               : type===DEV_DISTANCE ? inputFormat(port,DEV_DISTANCE,0,2)  /* distance, SI */
@@ -135,11 +151,21 @@ function onPortEvent(ev,h){
   const v=new Uint8Array(ev.target.value.buffer);
   log(pfx+'port event ['+[...v].join(',')+']');
   const port=v[0], attached=v[1];
+  if(port!==1&&port!==2){
+    if(attached){
+      const itype=INTERNAL_DEV_NAMES[v[3]]||INTERNAL_DEV_NAMES[v[2]];
+      if(itype) log(pfx+'port '+port+' (internal): '+itype);
+    }
+    return;
+  }
+  const wasTwo=io.portDevices[1]===DEV_MOTOR&&io.portDevices[2]===DEV_MOTOR;
   if(!attached){
     Tilt.onDetach(port,h); Motion.onDetach(port,h);
     io.motors=io.motors.filter(p=>p!==port);
     delete io.portDevices[port];
-    log(pfx+'port '+port+' emptied'); renderPorts(); return;
+    log(pfx+'port '+port+' emptied'); renderPorts();
+    if((io.portDevices[1]===DEV_MOTOR&&io.portDevices[2]===DEV_MOTOR)!==wasTwo&&typeof render==='function') render();
+    return;
   }
   /* write-ups disagree on which byte carries the device type, so look for a
      value we recognise instead of trusting one offset */
@@ -152,6 +178,7 @@ function onPortEvent(ev,h){
   else if(io.motors.indexOf(port)<0) io.motors.push(port);
   log(pfx+'port '+port+' holds a '+(DEV_NAMES[type]||type));
   renderPorts();
+  if((io.portDevices[1]===DEV_MOTOR&&io.portDevices[2]===DEV_MOTOR)!==wasTwo&&typeof render==='function') render();
 }
 
 function onSensorValue(ev,h){
@@ -303,29 +330,29 @@ const prettyKey=k=>k.replace(/([A-Z])/g,' $1').trim().toLowerCase();
 
 /* Wait For, and later Repeat-until, both resolve an input the same way. */
 async function waitForInput(it,r){
-  const key=it.input;
+  const key=it.input, h=runnerHub(r), pfx=hubLogPrefix(h);
   if(key==='SoundSensorInput'){ micForSensor=true; await ensureMic(); }
   if(EDGE_KEYS.indexOf(key)>=0){
-    if(!sensorAttached(key)) log('Wait For: no '+KEY_SENSOR[key]+' sensor attached — this will wait');
-    const start=activeIO().events[key].n;
-    log('waiting for '+prettyKey(key));
-    await until(()=>activeIO().events[key].n>start,r);   /* the next one, not the last one */
+    if(!sensorAttached(key,h)) log(pfx+'Wait For: no '+KEY_SENSOR[key]+' sensor attached — this will wait');
+    const start=activeIO(h).events[key].n;
+    log(pfx+'waiting for '+prettyKey(key));
+    await until(()=>activeIO(h).events[key].n>start,r);   /* the next one, not the last one */
     return;
   }
   if(STATE_KEYS.indexOf(key)>=0){
-    if(!sensorAttached(key)) log('Wait For: no '+KEY_SENSOR[key]+' sensor attached — this will wait');
-    log('waiting for '+prettyKey(key));
-    await until(()=>sensorCondition(key),r);          /* passes straight away if already true */
+    if(!sensorAttached(key,h)) log(pfx+'Wait For: no '+KEY_SENSOR[key]+' sensor attached — this will wait');
+    log(pfx+'waiting for '+prettyKey(key));
+    await until(()=>sensorCondition(key,h),r);          /* passes straight away if already true */
     return;
   }
-  const secs=inputNumber(it,DEFAULT_SECONDS);
+  const secs=inputNumber(it,DEFAULT_SECONDS,h);
   const s=(secs==null?DEFAULT_SECONDS:secs);
-  log('waiting '+s+'s');
+  log(pfx+'waiting '+s+'s');
   await sleep(s*1000,r);
 }
 
-function loopCount(it){
-  const v=inputNumber(it,DEFAULT_LOOPS);
+function loopCount(it,h){
+  const v=inputNumber(it,DEFAULT_LOOPS,h);
   const n=Math.round(v==null?DEFAULT_LOOPS:v);
   return n>0?n:0;      /* a count of zero means the body never runs */
 }
@@ -343,12 +370,14 @@ function randomFor(it){
   return n;
 }
 
-function inputNumber(it,fallback){
+function inputNumber(it,fallback,h){
   const key=it.input;
   if(!key) return null;
   /* the distance sensor reads as a live number wherever a number is wanted */
-  if(key==='DistanceSensorInput')
-    return Motion.state.value==null?null:Motion.state.value;
+  if(key==='DistanceSensorInput'){
+    const val=activeIO(h).motion.value;
+    return val==null?null:val;
+  }
   if(key==='RandomInput')  return randomFor(it);
   if(key==='DisplayInput') return displayNumber();
   const v=parseFloat(it.inputValue);
@@ -370,10 +399,10 @@ function writeOut(c,data,h){
   return c.writeValue(data);
 }
 async function sendOut(bytes,h){
-  const target=h||activeHub();
+  const target=h===undefined?activeHub():h;
   if(!target||!target.out){ log('no hub connected — command skipped'); return false; }
   try{ await writeOut(target.out,new Uint8Array(bytes),target); return true; }
-  catch(e){ log('write failed: '+e.message); return false; }
+  catch(e){ log(hubLogPrefix(target)+'write failed: '+e.message); return false; }
 }
 
 async function execBlock(it,r){
@@ -390,7 +419,7 @@ async function execBlock(it,r){
       break;
     }
     case 'PlaySoundBlock':{
-      const n=inputNumber(it,1);
+      const n=inputNumber(it,1,runnerHub(r));
       if(n==null){ log('Play Sound skipped — no input attached'); await sleep(STEP,r); break; }
       const secs=await playSound(n);
       if(secs>0){
@@ -412,7 +441,7 @@ async function execBlock(it,r){
     case 'SendMessageBlock':{
       if(!it.input){ log('Send Message skipped — no input attached'); await sleep(STEP,r); break; }
       const msg = it.input==='TextInput' ? String(it.inputValue==null?'':it.inputValue)
-                                         : String(inputNumber(it,0)??'');
+                                         : String(inputNumber(it,0,runnerHub(r))??'');
       broadcast(msg);
       await sleep(STEP,r); break;
     }
@@ -427,22 +456,22 @@ async function runBody(it,r){
   else await execSeq(it.children,r);
 }
 async function execRepeat(it,r){
-  const key=it.input;
+  const key=it.input, h=runnerHub(r), pfx=hubLogPrefix(h);
   if(!key){                                    /* no count: forever */
     while(!r.stop) await runBody(it,r);
     return;
   }
   if(STATE_KEYS.indexOf(key)>=0||EDGE_KEYS.indexOf(key)>=0){
     if(key==='SoundSensorInput'){ micForSensor=true; await ensureMic(); }
-    if(!sensorAttached(key))
-      log('Repeat until '+prettyKey(key)+': no '+(KEY_SENSOR[key]||'sound')+' sensor available');
-    const snap=snapshotEvents();
-    log('repeating until '+prettyKey(key));
-    while(!r.stop&&!metSince(key,snap)) await runBody(it,r);
+    if(!sensorAttached(key,h))
+      log(pfx+'Repeat until '+prettyKey(key)+': no '+(KEY_SENSOR[key]||'sound')+' sensor available');
+    const snap=snapshotEvents(h);
+    log(pfx+'repeating until '+prettyKey(key));
+    while(!r.stop&&!metSince(key,snap,h)) await runBody(it,r);
     return;
   }
-  const n=loopCount(it);
-  log('repeating '+n+'x');
+  const n=loopCount(it,h);
+  log(pfx+'repeating '+n+'x');
   for(let i=0;i<n&&!r.stop;i++) await runBody(it,r);
 }
 
@@ -460,7 +489,7 @@ async function execSeq(items,r){
 
 async function runStack(stack){
   if(runners.has(stack.id)) return;      /* already running — the press is ignored */
-  const r={stop:false,cancels:new Set()};
+  const r={stop:false,cancels:new Set(),hubSlot:stackHubSlot(stack)};
   runners.set(stack.id,r); updateStop();
   try{
     const head=stack.items[0];
@@ -484,6 +513,16 @@ function stopAll(){ stacks.slice().forEach(stopStack); }
 function haltEverything(reason,targetHub){
   if(targetHub){
     if(targetHub.out) motorRun(0,targetHub);
+    const slot=typeof hubSlot==='function'?hubSlot(targetHub):0;
+    if(slot>0){
+      let stopped=0;
+      stacks.forEach(st=>{
+        const r=runners.get(st.id);
+        if(r&&r.hubSlot===slot){ stopStack(st); stopped++; }
+      });
+      if(stopped) log(hubLogPrefix(targetHub)+'halted — '+reason);
+      return;
+    }
     const list=typeof connectedHubs==='function'?connectedHubs():[];
     if(targetHub!==activeHub()&&list.length>1) return;
   }
