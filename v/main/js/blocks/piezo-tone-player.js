@@ -55,31 +55,32 @@ function playToneAudio(freq,durationMs){
   }catch(e){ log('tablet speaker unavailable: '+e.message); }
 }
 
-async function playTone(note,octave,durationMs){
+async function playTone(note,octave,durationMs,h){
   const freq=Math.min(PIEZO_MAX_FREQUENCY,Math.round(noteToFrequency(note,octave)));
   const dur=Math.min(PIEZO_MAX_DURATION_MS,Math.round(durationMs));
-  log('piezo -> '+note+octave+' ('+freq+'Hz) for '+dur+'ms');
+  log(hubLogPrefix(h)+'piezo -> '+note+octave+' ('+freq+'Hz) for '+dur+'ms');
   const bytes=new Uint8Array(7);
   bytes[0]=PIEZO_PORT; bytes[1]=PLAY_PIEZO_TONE_COMMAND_ID; bytes[2]=4;
   bytes[3]=freq&0xff; bytes[4]=(freq>>8)&0xff;
   bytes[5]=dur&0xff;  bytes[6]=(dur>>8)&0xff;
   playToneAudio(freq,dur);
-  return sendOut(bytes);
+  return sendOut(bytes,h);
 }
-async function stopTone(){
+async function stopTone(h){
   stopToneAudio();
-  return sendOut([PIEZO_PORT,STOP_PIEZO_TONE_COMMAND_ID,0]);
+  return sendOut([PIEZO_PORT,STOP_PIEZO_TONE_COMMAND_ID,0],h);
 }
 
 const PIEZO_PREVIEW_MS=500;
 
 const PiezoTonePlayer={
   async execPlay(it,r){
-    const secs=inputNumber(it,1)??1;
+    const h=runnerHub(r);
+    const secs=inputNumber(it,1,h)??1;
     const note=it.note||'A', octave=it.octave||4;
-    await playTone(note,octave,secs*1000);
+    await playTone(note,octave,secs*1000,h);
     try{ await sleep(secs*1000,r); }
-    finally{ if(r.stop) stopTone(); }
+    finally{ if(r.stop) stopTone(h); }
   },
   /* tone picker's Play button: hear the selected note without sending a BLE
      command — there may not even be a hub connected while building a program */
