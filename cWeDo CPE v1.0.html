@@ -29,7 +29,7 @@
   <div id="work">
     <div id="stage"><div id="sheet">
       <div id="empty">Drag blocks from the tray below to build a program.<br>Start each program with a Start block.</div>
-      <div id="caret"></div><div id="ring"></div><div id="band"></div>
+      <div id="caret"></div><div id="ring"></div><div id="band"></div><div id="selbox"></div>
     </div></div>
 
     <div id="versionTag"></div>
@@ -56,6 +56,12 @@
     <div id="rail">
       <button class="rbtn" id="zin"  aria-label="Zoom in"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M11 8v6M8 11h6M16.5 16.5L21 21"/></svg></button>
       <button class="rbtn" id="zout" aria-label="Zoom out"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M8 11h6M16.5 16.5L21 21"/></svg></button>
+      <button class="rbtn" id="selbtn" title="Select blocks" aria-label="Select blocks" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M10 4h4M10 20h4M4 10v4M20 10v4"/></svg></button>
+    </div>
+
+    <div id="selbar" role="toolbar" aria-label="Selection actions">
+      <button class="sbtn" id="seldup" title="Duplicate" aria-label="Duplicate selected blocks"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+      <button class="sbtn del" id="seldel" title="Delete" aria-label="Delete selected blocks"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
     </div>
 
     <div id="display">

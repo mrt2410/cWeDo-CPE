@@ -19,6 +19,7 @@ to ship it. Start with [architecture.md](architecture.md) for the overall code l
   page load without a click.
 - [save-open-and-autosave.md](save-open-and-autosave.md) — autosave, Save As, and Open.
 - [canvas-panning.md](canvas-panning.md) — canvas panning, zoom, and scrollbars.
+- [area-select.md](area-select.md) — marquee area selection with icon-only Duplicate and Delete buttons.
 - [bluetooth-lan-setup.md](bluetooth-lan-setup.md) — using Web Bluetooth when the app
   is served from a LAN IP instead of `localhost`.
 - [rename-hub.md](rename-hub.md) — renaming a connected Smarthub (20-byte cap,
