@@ -31,6 +31,7 @@ jobs:
           site="$RUNNER_TEMP/site"
           mkdir -p "$site"
           cp -L index.html "$site/index.html"
+          cp favicon.ico "$site/favicon.ico"
           cp -r css "$site/css"
           cp -r js "$site/js"
           cp -r data "$site/data"
@@ -77,7 +78,7 @@ jobs:
 
           # the site root mirrors the newest release; a branch push or an older tag leaves it alone
           if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" = "$latest" ]; then
-            rm -rf index.html css js data recipes
+            rm -rf index.html favicon.ico css js data recipes
             cp -r "$site/." .
           fi
 

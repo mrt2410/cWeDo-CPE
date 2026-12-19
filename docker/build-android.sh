@@ -6,7 +6,7 @@ cd /workspace/mobile
 echo "==> Copying web assets into mobile/www"
 rm -rf www
 mkdir -p www
-cp -rL /workspace/index.html /workspace/css /workspace/js /workspace/data www/
+cp -rL /workspace/index.html /workspace/favicon.ico /workspace/css /workspace/js /workspace/data www/
 
 echo "==> Installing Capacitor CLI"
 npm install

@@ -22,7 +22,8 @@ npm run build:standalone
 
 Writes `release/cwedo-cpe-standalone.html` (gitignored, same as the Android `.apk` build
 output). The script (`scripts/build-standalone.js`) is a small, dependency-free Node
-script: it reads `index.html`, replaces the `<link rel="stylesheet">` with an inlined
+script: it reads `index.html`, inlines `<link rel="icon">` as a base64
+`data:image/x-icon` URI, replaces the `<link rel="stylesheet">` with an inlined
 `<style>` block and each `<script src="...">` with an inlined `<script>` block containing
 that file's contents, and leaves everything else untouched. It follows the same
 `index.html` → `cWeDo CPE v1.0.html` symlink the split site uses, so there's one source

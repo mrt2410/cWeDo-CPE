@@ -13,6 +13,14 @@ function buildStandalone() {
   let html = fs.readFileSync(HTML_PATH, "utf8");
 
   html = html.replace(
+    /<link rel="icon" href="([^"]+)"([^>]*)>/,
+    (_match, href, rest) => {
+      const ico = fs.readFileSync(path.join(ROOT, href)).toString("base64");
+      return `<link rel="icon" href="data:image/x-icon;base64,${ico}"${rest}>`;
+    }
+  );
+
+  html = html.replace(
     /<link rel="stylesheet" href="([^"]+)">/,
     (_match, href) => {
       const css = fs.readFileSync(path.join(ROOT, href), "utf8");

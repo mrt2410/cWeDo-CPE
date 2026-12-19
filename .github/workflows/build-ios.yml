@@ -25,7 +25,7 @@ jobs:
         run: |
           rm -rf mobile/www
           mkdir -p mobile/www
-          cp -rL index.html css js data mobile/www/
+          cp -rL index.html favicon.ico css js data mobile/www/
 
       - name: Install Capacitor CLI + plugins
         working-directory: mobile

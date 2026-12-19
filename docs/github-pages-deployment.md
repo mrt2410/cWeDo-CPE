@@ -16,7 +16,7 @@ The version folder is named after the git tag as-is (`v1.1.0`, not `1.1.0`).
 ## What counts as "the app" for deployment
 
 The deployable static site is `index.html` (dereferenced from its symlink to
-`cWeDo CPE v1.0.html`), `css/`, `js/`, `data/`, and `recipes/` (the [recipes page](recipes-page.md);
+`cWeDo CPE v1.0.html`), `favicon.ico`, `css/`, `js/`, `data/`, and `recipes/` (the [recipes page](recipes-page.md);
 its manifest is regenerated during the build). `test/`, `mobile/`, `docker*`,
 `release/`, `docs/`, and dev tooling (`package.json`, `node_modules/`) are not part of
 the served site. All internal references in `index.html`/`js/`/`css/` are relative, so
@@ -49,7 +49,7 @@ Branch deploy serves whatever is currently committed to a branch, so a new run c
 On a push to `main` or a `vX.Y.Z` tag, the workflow:
 
 1. Checks out the commit (with all tags, so it can find the newest release) and builds a
-   staging directory with `index.html` (dereferenced), `css/`, `js/`, `data/`, and
+   staging directory with `index.html` (dereferenced), `favicon.ico`, `css/`, `js/`, `data/`, and
    `recipes/` (after regenerating `recipes/manifest.json`).
 2. Checks out `gh-pages` (creating it as an orphan branch on the first run).
 3. Copies the staging directory into `gh-pages:/v/<dest>/`, where `<dest>` is the tag name
