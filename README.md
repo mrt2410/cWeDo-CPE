@@ -149,7 +149,7 @@ it works and troubleshooting.
 
 Unlike Android, there's no Docker path for iOS — Apple only licenses Xcode
 to run on macOS. Instead, a GitHub Actions workflow builds an **unsigned
-iOS Simulator app** on a `macos-14` runner, using the same Capacitor setup
+iOS Simulator app** on a `macos-15` runner, using the same Capacitor setup
 (BLE + Filesystem plugins, same shims) as the Android build.
 
 Pushing a version tag (`v*`) builds it and attaches the zipped `.app` to

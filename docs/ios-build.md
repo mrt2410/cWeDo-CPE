@@ -2,7 +2,7 @@
 
 Unlike the [Android APK build](android-apk-build.md), there's no Docker path
 here: Apple only licenses Xcode to run on macOS, so this runs on a GitHub
-Actions `macos-14` runner instead of locally.
+Actions `macos-15` runner instead of locally.
 
 ## Usage
 
