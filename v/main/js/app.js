@@ -13,6 +13,9 @@ const pscale=()=>parseFloat(getComputedStyle(document.documentElement).getProper
 /* ---- model ---- */
 let stacks=[];            /* {id,x,y,items:[]} */
 let uid=1;
+let selectMode=false, marquee=null;
+const selectedItems=new Set();
+let itemBoxes=new Map();
 
 /* ---- save / open (the board's program only — the custom recorded sound
    persists separately, see syncSensorMic/startRecording) ---- */
@@ -24,6 +27,7 @@ function serializeProgram(){
 function applyProgram(data){
   if(!data||data.format!==PROGRAM_FORMAT||!Array.isArray(data.stacks))
     throw new Error('not a WeDo CPE program file');
+  if(selectMode||selectedItems.size) setSelectMode(false);
   stacks=data.stacks;
   uid=1+stacks.reduce((m,st)=>Math.max(m,st.id||0),0);
 }
@@ -119,18 +123,45 @@ function buildSeq(items,x,y,s,ctx,stack,inLoop){
       const inner=buildSeq(it.children,0,0,s,probe,stack,true);
       const childW=Math.max(inner,S.MotorOffBlock.w*s);
       const fin=!!it.input;
-      const aw=childW+(CAV_L+(fin?CAV_R_FIN:CAV_R_INF))*s;
-      at(archEl(childW,s,fin),x+w,y-ARCH_TOP*s,{type:'item',arr:items,index:idx,stack});
+      const rightW=(fin?CAV_R_FIN:CAV_R_INF)*s;
+      const aw=childW+CAV_L*s+rightW;
+      const archBox=archEl(childW,s,fin);
+      at(archBox,x+w,y-ARCH_TOP*s,{type:'item',arr:items,index:idx,stack});
       buildSeq(it.children,x+w+CAV_L*s,y,s,ctx,stack,true);
       const sx=x+w+aw-(fin?SOCK_FIN:SOCK_INF)*s;
       if(ctx.anchors) ctx.anchors.push({kind:'socket',item:it,x:sx,y:y+BH*s});
-      if(it.input) at(blockEl(it.input,s,it.inputValue),sx-S[it.input].w*s/2,y+(BH-OVER)*s,
-                      {type:'input',item:it,arr:items,index:idx,stack});
+      let inpEl=null, inpRect=null;
+      if(it.input){
+        const im=S[it.input], ix=sx-im.w*s/2, iy=y+(BH-OVER)*s;
+        inpEl=blockEl(it.input,s,it.inputValue);
+        inpRect={x:ix,y:iy,w:im.w*s,h:im.h*s};
+        at(inpEl,ix,iy,{type:'input',item:it,arr:items,index:idx,stack});
+      }
+      if(ctx.boxes){
+        const rects=[
+          {x:x+w,y:y-ARCH_TOP*s,w:aw,h:ARCH_TOP*s},
+          {x:x+w,y:y,w:CAV_L*s,h:BH*s},
+          {x:x+w+CAV_L*s+childW,y:y,w:rightW,h:BH*s},
+        ];
+        if(inpRect) rects.push(inpRect);
+        const bx0=x+w, by0=y-ARCH_TOP*s;
+        const bx1=Math.max(x+w+aw,inpRect?inpRect.x+inpRect.w:0);
+        const by1=Math.max(y-ARCH_TOP*s+ARCH_H*s,inpRect?inpRect.y+inpRect.h:0);
+        ctx.boxes.set(it,{item:it,stack,arr:items,index:idx,inLoop:!!inLoop,
+          ux:(x+w)/s,uy:y/s,rects,bounds:{x:bx0,y:by0,w:bx1-bx0,h:by1-by0},
+          els:inpEl?[archBox,inpEl]:[archBox]});
+      }
       if(!fin) sealed=true;
       w+=aw;
     } else if(it.t==='i'){
-      at(blockEl(it.key,s,it.value),x+w,y,{type:'item',arr:items,index:idx,stack});
-      w+=S[it.key].w*s;
+      const im=S[it.key], iel=blockEl(it.key,s,it.value);
+      at(iel,x+w,y,{type:'item',arr:items,index:idx,stack});
+      if(ctx.boxes){
+        const rect={x:x+w,y:y,w:im.w*s,h:im.h*s};
+        ctx.boxes.set(it,{item:it,stack,arr:items,index:idx,inLoop:!!inLoop,
+          ux:(x+w)/s,uy:y/s,rects:[rect],bounds:rect,els:[iel]});
+      }
+      w+=im.w*s;
     } else {
       const m=S[it.key];
       const bel=blockEl(it.key,s,it.letter);
@@ -160,12 +191,29 @@ function buildSeq(items,x,y,s,ctx,stack,inLoop){
           bel.appendChild(mp);
         }
       }
-      at(bel,x+w,y+(BH-m.h)*s,{type:'item',arr:items,index:idx,stack});
+      const by=y+(BH-m.h)*s;
+      at(bel,x+w,by,{type:'item',arr:items,index:idx,stack});
+      let inpEl=null, inpRect=null;
       if(SOCKETED.has(it.key)){
         const sx=x+w+m.w*s/2;
         if(ctx.anchors) ctx.anchors.push({kind:'socket',item:it,x:sx,y:y+BH*s});
-        if(it.input) at(blockEl(it.input,s,it.inputValue),sx-S[it.input].w*s/2,y+(BH-OVER)*s,
-                        {type:'input',item:it,stack});
+        if(it.input){
+          const im=S[it.input], ix=sx-im.w*s/2, iy=y+(BH-OVER)*s;
+          inpEl=blockEl(it.input,s,it.inputValue);
+          inpRect={x:ix,y:iy,w:im.w*s,h:im.h*s};
+          at(inpEl,ix,iy,{type:'input',item:it,stack});
+        }
+      }
+      if(ctx.boxes){
+        const bodyRect={x:x+w,y:by,w:m.w*s,h:m.h*s};
+        const rects=inpRect?[bodyRect,inpRect]:[bodyRect];
+        const bx0=Math.min(bodyRect.x,inpRect?inpRect.x:bodyRect.x);
+        const by0=Math.min(bodyRect.y,inpRect?inpRect.y:bodyRect.y);
+        const bx1=Math.max(bodyRect.x+bodyRect.w,inpRect?inpRect.x+inpRect.w:0);
+        const by1=Math.max(bodyRect.y+bodyRect.h,inpRect?inpRect.y+inpRect.h:0);
+        ctx.boxes.set(it,{item:it,stack,arr:items,index:idx,inLoop:!!inLoop,
+          ux:(x+w)/s,uy:y/s,rects,bounds:{x:bx0,y:by0,w:bx1-bx0,h:by1-by0},
+          els:inpEl?[bel,inpEl]:[bel]});
       }
       w+=m.w*s;
     }
@@ -231,7 +279,8 @@ function render(){
   const s=scale();
   anchors=[];
   itemEl=new Map();
-  const ctx={el:sheet,anchors,map:itemEl};
+  itemBoxes=new Map();
+  const ctx={el:sheet,anchors,map:itemEl,boxes:itemBoxes};
   /* stack positions are held unscaled; multiplying here keeps the gaps between
      programs in proportion to the blocks at every zoom level */
   stacks.forEach(st=>buildSeq(st.items,st.x*s,st.y*s,s,ctx,st));
@@ -247,6 +296,10 @@ function render(){
     }
     ejectAnim=null;
   }
+  for(const it of [...selectedItems]){
+    if(!itemBoxes.has(it)) selectedItems.delete(it);
+  }
+  paintSelection();
 }
 
 /* ---- palette ---- */
@@ -290,7 +343,158 @@ let drag=null;   /* {payload,grabX,grabY,w,h} */
 const ghost=document.getElementById('ghost'),
       caret=document.getElementById('caret'),
       ring=document.getElementById('ring'),
-      band=document.getElementById('band');
+      band=document.getElementById('band'),
+      selbox=document.getElementById('selbox'),
+      selbar=document.getElementById('selbar'),
+      selbtn=document.getElementById('selbtn');
+
+/* ---- area selection (marquee select, duplicate, delete) ---- */
+const rectsIntersect=(a,b)=>
+  a.x<=b.x+b.w && a.x+a.w>=b.x && a.y<=b.y+b.h && a.y+a.h>=b.y;
+const marqueeMatches=ev=>
+  marquee&&(marquee.pointerId==null||ev.pointerId==null||ev.pointerId===marquee.pointerId);
+const marqueeRect=m=>{
+  const x=Math.min(m.sx,m.cx), y=Math.min(m.sy,m.cy);
+  return {x,y,w:Math.abs(m.cx-m.sx),h:Math.abs(m.cy-m.sy)};
+};
+function positionSelectionBar(){
+  if(selectedItems.size===0||marquee){ selbar.classList.remove('open'); return; }
+  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  selectedItems.forEach(it=>{
+    const b=itemBoxes.get(it); if(!b) return;
+    x0=Math.min(x0,b.bounds.x); y0=Math.min(y0,b.bounds.y);
+    x1=Math.max(x1,b.bounds.x+b.bounds.w); y1=Math.max(y1,b.bounds.y+b.bounds.h);
+  });
+  if(!isFinite(x0)){ selbar.classList.remove('open'); return; }
+  selbar.classList.add('open');
+  const stage=stageEl(), work=document.getElementById('work');
+  const wRect=work.getBoundingClientRect(), sRect=stage.getBoundingClientRect();
+  if(!(wRect.width>0&&wRect.height>0)){
+    selbar.style.left='16px'; selbar.style.top='16px'; return;
+  }
+  const barW=selbar.offsetWidth||104, barH=selbar.offsetHeight||56;
+  const vx0=x0-stage.scrollLeft+(sRect.left-wRect.left);
+  const vy0=y0-stage.scrollTop +(sRect.top -wRect.top);
+  const vx1=x1-stage.scrollLeft+(sRect.left-wRect.left);
+  const vy1=y1-stage.scrollTop +(sRect.top -wRect.top);
+  let left=(vx0+vx1-barW)/2;
+  let top=vy0-barH-12;
+  if(top<12) top=vy1+12;
+  left=Math.max(12,Math.min(wRect.width-barW-12,left));
+  top=Math.max(12,Math.min(wRect.height-barH-12,top));
+  selbar.style.left=Math.round(left)+'px';
+  selbar.style.top=Math.round(top)+'px';
+}
+function paintSelection(){
+  document.querySelectorAll('#sheet .blk.selected').forEach(el=>el.classList.remove('selected'));
+  const markItem=it=>{
+    const b=itemBoxes.get(it); if(!b) return;
+    b.els.forEach(el=>el.classList.add('selected'));
+    if(it.t==='r'&&Array.isArray(it.children)) it.children.forEach(markItem);
+  };
+  selectedItems.forEach(markItem);
+  positionSelectionBar();
+}
+function clearSelection(){
+  selectedItems.clear();
+  paintSelection();
+}
+function setSelectMode(on){
+  selectMode=!!on;
+  selbtn.classList.toggle('active',selectMode);
+  selbtn.setAttribute('aria-pressed',selectMode?'true':'false');
+  stageEl().classList.toggle('selecting',selectMode);
+  if(selectMode){
+    if(panDrag){ panDrag=null; stageEl().classList.remove('panning'); }
+    clearHold(pending); pending=null;
+    if(drag){
+      ghost.style.display='none'; ghost.innerHTML='';
+      caret.style.display=ring.style.display=band.style.display='none';
+      document.getElementById('tray').classList.remove('over');
+      drag=null;
+    }
+    flashBanner('Drag around blocks to select them, or tap a block. Press Esc to exit.');
+  }else{
+    marquee=null;
+    selbox.style.display='none';
+    clearSelection();
+  }
+}
+function updateSelectionFromRect(rect){
+  selectedItems.clear();
+  itemBoxes.forEach((box,it)=>{
+    if(box.rects.some(r=>rectsIntersect(rect,r))) selectedItems.add(it);
+  });
+  for(const it of [...selectedItems]){
+    if(it.t==='r'&&Array.isArray(it.children)){
+      it.children.forEach(ch=>selectedItems.delete(ch));
+    }
+  }
+  paintSelection();
+}
+function deleteSelected(){
+  if(selectedItems.size===0) return;
+  let removed=0;
+  const touches=items=>items.some(it=>selectedItems.has(it)||(it.t==='r'&&Array.isArray(it.children)&&touches(it.children)));
+  const kept=[];
+  stacks.forEach(st=>{
+    if(touches(st.items)) stopStack(st);
+    const next=[];
+    st.items.forEach(it=>{
+      if(selectedItems.has(it)){ removed++; return; }
+      if(it.t==='r'&&Array.isArray(it.children)){
+        const ch=[];
+        it.children.forEach(c=>{ if(selectedItems.has(c)) removed++; else ch.push(c); });
+        it.children=ch;
+      }
+      next.push(it);
+    });
+    if(next.length===0) return;
+    st.items=next;
+    if(!(st.items[0]&&st.items[0].t==='b'&&STARTS.has(st.items[0].key))) delete st.hub;
+    kept.push(st);
+  });
+  stacks=kept;
+  setSelectMode(false);
+  render();
+  log('deleted '+removed+' selected block'+(removed===1?'':'s'));
+  flashBanner('Deleted '+removed+' block'+(removed===1?'':'s'));
+}
+function duplicateSelected(){
+  if(selectedItems.size===0) return;
+  const runs=[];
+  const collectRuns=(arr,st,allowHub)=>{
+    let i=0;
+    while(i<arr.length){
+      if(!selectedItems.has(arr[i])){
+        if(arr[i].t==='r'&&Array.isArray(arr[i].children)) collectRuns(arr[i].children,st,false);
+        i++;continue;
+      }
+      const start=i;
+      while(i<arr.length&&selectedItems.has(arr[i])) i++;
+      const slice=arr.slice(start,i);
+      const box=itemBoxes.get(slice[0]);
+      const keepHub=allowHub&&start===0&&st.hub>1&&slice[0].t==='b'&&STARTS.has(slice[0].key)?st.hub:undefined;
+      runs.push({items:slice,ux:box?box.ux:st.x,uy:box?box.uy:st.y,hub:keepHub});
+    }
+  };
+  stacks.forEach(st=>collectRuns(st.items,st,true));
+  if(!runs.length) return;
+  const s=scale();
+  const maxX=Math.max(10,3200/s-220), maxY=Math.max(10+ARCH_TOP,1800/s-ARCH_H-80);
+  runs.forEach(run=>{
+    const cloned=run.items.map(it=>JSON.parse(JSON.stringify(it)));
+    const nx=Math.max(10,Math.min(maxX,run.ux+40));
+    const ny=Math.max(10+ARCH_TOP,Math.min(maxY,run.uy+ARCH_H+60));
+    const st={id:uid++,x:nx,y:ny,items:cloned};
+    if(run.hub>1) st.hub=run.hub;
+    stacks.push(st);
+  });
+  setSelectMode(false);
+  render();
+  log('duplicated '+runs.length+' selection group'+(runs.length===1?'':'s'));
+  flashBanner('Duplicated '+runs.length+' group'+(runs.length===1?'':'s'));
+}
 
 /* a bare loop dragged over a run of blocks swallows them instead of being refused */
 function isBareLoop(p){
@@ -413,10 +617,22 @@ addEventListener('pointerdown',ev=>{
     touchPts.set(ev.pointerId,{x:ev.clientX,y:ev.clientY});
     if(touchPts.size===2){
       if(drag) finishDrag(lastX,lastY);   /* safely drop whatever was mid-drag */
+      if(marquee){ marquee=null; selbox.style.display='none'; }
       clearHold(pending);pending=null;
       pinch={dist:touchDist(),cu0:cu};
     }
     if(touchPts.size>=2){ ev.preventDefault(); return; }
+  }
+  if(selectMode){
+    if(ev.target&&ev.target.closest&&ev.target.closest('.pitem')){
+      setSelectMode(false);
+    }else if(ev.target&&ev.target.closest&&ev.target.closest('#stage')){
+      const pt=toSheet(ev.clientX,ev.clientY);
+      marquee={sx:pt.x,sy:pt.y,cx:pt.x,cy:pt.y,scx:ev.clientX,scy:ev.clientY,
+               pointerId:ev.pointerId,moved:false};
+      ev.preventDefault();
+      return;
+    }
   }
   if(ev.pointerType==='mouse'&&ev.target.closest('#stage')&&!ev.target.closest('.blk')){
     const stage=stageEl();
@@ -927,6 +1143,20 @@ addEventListener('pointermove',ev=>{
       return;
     }
   }
+  if(marqueeMatches(ev)){
+    const pt=toSheet(ev.clientX,ev.clientY);
+    marquee.cx=pt.x; marquee.cy=pt.y;
+    if(!marquee.moved&&Math.hypot(ev.clientX-marquee.scx,ev.clientY-marquee.scy)>=4) marquee.moved=true;
+    if(marquee.moved){
+      const r=marqueeRect(marquee);
+      selbox.style.display='block';
+      selbox.style.left=r.x+'px'; selbox.style.top=r.y+'px';
+      selbox.style.width=r.w+'px'; selbox.style.height=r.h+'px';
+      updateSelectionFromRect(r);
+    }
+    ev.preventDefault();
+    return;
+  }
   if(panDrag){
     const stage=stageEl();
     stage.scrollLeft=panDrag.left-(ev.clientX-panDrag.sx);
@@ -1008,6 +1238,20 @@ function finishDrag(cx,cy){
 }
 addEventListener('pointerup',ev=>{
   if(ev.pointerType==='touch'){ touchPts.delete(ev.pointerId); if(touchPts.size<2) pinch=null; }
+  if(marqueeMatches(ev)){
+    const m=marquee; marquee=null;
+    selbox.style.display='none';
+    let r;
+    if(m.moved){
+      const pt=toSheet(ev.clientX,ev.clientY);
+      m.cx=pt.x; m.cy=pt.y;
+      r=marqueeRect(m);
+    }else{
+      r={x:m.sx,y:m.sy,w:0,h:0};
+    }
+    updateSelectionFromRect(r);
+    return;
+  }
   if(panDrag){ panDrag=null; stageEl().classList.remove('panning'); return; }
   if(pending&&!drag){
     const p=pending;pending=null;clearHold(p);
@@ -1020,6 +1264,12 @@ addEventListener('pointerup',ev=>{
 /* the browser claiming the gesture as a scroll cancels the pointer */
 addEventListener('pointercancel',ev=>{
   if(ev.pointerType==='touch'){ touchPts.delete(ev.pointerId); if(touchPts.size<2) pinch=null; }
+  if(marqueeMatches(ev)){
+    marquee=null;
+    selbox.style.display='none';
+    paintSelection();
+    return;
+  }
   if(panDrag){ panDrag=null; stageEl().classList.remove('panning'); }
   clearHold(pending);
   if(!drag){pending=null;return;}
@@ -1036,6 +1286,25 @@ function applyZoom(newCu){
 function setZoom(delta){ applyZoom(cu+delta); }
 zin.onclick =()=>setZoom(16);
 zout.onclick=()=>setZoom(-16);
+selbtn.onclick=()=>setSelectMode(!selectMode);
+document.getElementById('seldup').onclick=duplicateSelected;
+document.getElementById('seldel').onclick=deleteSelected;
+stageEl().addEventListener('scroll',()=>{
+  if(selectedItems.size>0&&!marquee) positionSelectionBar();
+});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&(selectMode||selectedItems.size>0)){
+    setSelectMode(false);
+    return;
+  }
+  if((e.key==='Delete'||e.key==='Backspace')&&selectedItems.size>0){
+    const t=e.target;
+    if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA')) return;
+    if(document.querySelector('#editor.open,#saveas.open,#sounds.open,#speeds.open,#tones.open,#backgrounds.open,#letters.open,#colours.open,#openlist.open,#recipepick.open')) return;
+    e.preventDefault();
+    deleteSelected();
+  }
+});
 /* the canvas is bigger than the viewport in every direction, so a plain wheel
    would otherwise just scroll it — zoom is more useful there, and dragging
    blank canvas (see panDrag above) already covers panning with a mouse */
