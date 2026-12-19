@@ -21,7 +21,7 @@ function triggerKey(letter){
   });
   if(n) log('key "'+letter+'" pressed — '+n+' program'+(n===1?'':'s')+' started');
 }
-function triggerButtonPress(){
+function triggerButtonPress(h){
   let n=0;
   stacks.forEach(st=>{
     const head=st.items[0];
@@ -29,7 +29,7 @@ function triggerButtonPress(){
       n++; runStack(st);
     }
   });
-  if(n) log('hub button pressed — '+n+' program'+(n===1?'':'s')+' started');
+  if(n) log(hubLogPrefix(h)+'hub button pressed — '+n+' program'+(n===1?'':'s')+' started');
 }
 addEventListener('keydown',ev=>{
   if(letterTarget||editing) return;                       /* a dialog is open */

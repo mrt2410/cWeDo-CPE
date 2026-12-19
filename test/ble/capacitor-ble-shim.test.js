@@ -195,6 +195,22 @@ test("getDevices() reads the remembered hub id from storage and asks BleClient f
   assert.deepEqual(plain(ble.calls.find(c => c[0] === 'getDevices')), ['getDevices', ['AA:BB']]);
 });
 
+test("getDevices() reads multiple remembered hubs from wedo:lastHubs", async (t) => {
+  const create = await loadShim(t);
+  const ble = fakeBleClient();
+  const shim = create(ble, fakeStorage({
+    'wedo:lastHubs': JSON.stringify([
+      { id: 'AA:BB', name: 'Hub 1' },
+      { id: 'CC:DD', name: 'Hub 2' },
+    ]),
+  }));
+
+  const devices = await shim.getDevices();
+  assert.equal(devices.length, 2);
+  assert.deepEqual(plain(devices.map(d => d.id)), ['AA:BB', 'CC:DD']);
+  assert.deepEqual(plain(ble.calls.find(c => c[0] === 'getDevices')), ['getDevices', ['AA:BB', 'CC:DD']]);
+});
+
 test("getDevices() returns an empty list when nothing is remembered", async (t) => {
   const create = await loadShim(t);
   const ble = fakeBleClient();

@@ -81,13 +81,33 @@ const EVENT_KEYS=['AnyTilt','AnyDistanceChange','DistanceChangeCloser','Distance
                   'TiltUp','TiltDown','TiltThisWay','TiltThatWay','TiltSensorInput',
                   'SoundSensorInput'];
 const newEvents=()=>{const o={};EVENT_KEYS.forEach(k=>o[k]={n:0,at:0});return o;};
-const sensorEvents={events:newEvents(),motors:[]};
-/* what each port currently holds (device-type code, or 'unknown'), for the port tiles */
-let portDevices={};
-function bump(key){ const e=sensorEvents.events[key]; e.n++; e.at=Date.now(); }
-function clearSensors(){
-  Tilt.reset(); Motion.reset();
-  sensorEvents.motors=[]; sensorEvents.events=newEvents(); portDevices={};
+function createHubIO(){
+  return {
+    tilt:{port:null,dir:0,raw:null},
+    motion:{port:null,value:null,prev:null,raw:null},
+    events:newEvents(),
+    motors:[],
+    portDevices:{},
+    motorState:{power:null,dir:null}
+  };
+}
+const fallbackIO=createHubIO();
+function activeHub(){ return typeof connectedHub==='function' ? connectedHub() : undefined; }
+function ensureHubIO(h){ if(!h) return fallbackIO; if(!h.io) h.io=createHubIO(); return h.io; }
+function activeIO(h){ return ensureHubIO(h||activeHub()); }
+function hubLogPrefix(h){
+  if(!h) return '';
+  return '['+(h.name||'hub')+'] ';
+}
+function escapeHtml(s){
+  return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function bump(key,io){ const target=io||activeIO(); const e=target.events[key]; e.n++; e.at=Date.now(); }
+function clearSensors(h){
+  const io=h?ensureHubIO(h):activeIO();
+  Tilt.reset(io); Motion.reset(io);
+  io.motors=[]; io.events=newEvents(); io.portDevices={};
+  io.motorState={power:null,dir:null};
   renderPorts();
 }
 
@@ -95,45 +115,47 @@ function clearSensors(){
 const inputFormat=(port,type,mode,unit)=>
   [0x01,0x02,port,type,mode,0x01,0x00,0x00,0x00,unit,0x01];
 
-async function configurePort(port,type){
-  const h=connectedHub();
-  if(!h||!h.inp) return;
+async function configurePort(port,type,h){
+  const target=h||activeHub();
+  if(!target||!target.inp) return;
   const bytes = type===DEV_TILT     ? inputFormat(port,DEV_TILT,1,2)      /* direction, SI */
               : type===DEV_DISTANCE ? inputFormat(port,DEV_DISTANCE,0,2)  /* distance, SI */
               : null;
   if(!bytes) return;
   const data=new Uint8Array(bytes);
   try{
-    if(h.inp.writeValueWithResponse) await h.inp.writeValueWithResponse(data);
-    else await h.inp.writeValue(data);
-    log('port '+port+' configured as '+(DEV_NAMES[type]||type));
-  }catch(e){ log('port '+port+' setup failed: '+e.message); }
+    if(target.inp.writeValueWithResponse) await target.inp.writeValueWithResponse(data);
+    else await target.inp.writeValue(data);
+    log(hubLogPrefix(target)+'port '+port+' configured as '+(DEV_NAMES[type]||type));
+  }catch(e){ log(hubLogPrefix(target)+'port '+port+' setup failed: '+e.message); }
 }
 
-function onPortEvent(ev){
+function onPortEvent(ev,h){
+  const io=activeIO(h), pfx=hubLogPrefix(h);
   const v=new Uint8Array(ev.target.value.buffer);
-  log('port event ['+[...v].join(',')+']');
+  log(pfx+'port event ['+[...v].join(',')+']');
   const port=v[0], attached=v[1];
   if(!attached){
-    Tilt.onDetach(port); Motion.onDetach(port);
-    sensorEvents.motors=sensorEvents.motors.filter(p=>p!==port);
-    delete portDevices[port];
-    log('port '+port+' emptied'); renderPorts(); return;
+    Tilt.onDetach(port,h); Motion.onDetach(port,h);
+    io.motors=io.motors.filter(p=>p!==port);
+    delete io.portDevices[port];
+    log(pfx+'port '+port+' emptied'); renderPorts(); return;
   }
   /* write-ups disagree on which byte carries the device type, so look for a
      value we recognise instead of trusting one offset */
   let type=null;
   for(const i of [3,2,4]) if([DEV_MOTOR,DEV_TILT,DEV_DISTANCE].indexOf(v[i])>=0){type=v[i];break;}
-  if(type===null){ portDevices[port]='unknown'; log('port '+port+': device not recognised'); renderPorts(); return; }
-  portDevices[port]=type;
-  if(type===DEV_TILT) Tilt.onAttach(port);
-  else if(type===DEV_DISTANCE) Motion.onAttach(port);
-  else if(sensorEvents.motors.indexOf(port)<0) sensorEvents.motors.push(port);
-  log('port '+port+' holds a '+(DEV_NAMES[type]||type));
+  if(type===null){ io.portDevices[port]='unknown'; log(pfx+'port '+port+': device not recognised'); renderPorts(); return; }
+  io.portDevices[port]=type;
+  if(type===DEV_TILT) Tilt.onAttach(port,h);
+  else if(type===DEV_DISTANCE) Motion.onAttach(port,h);
+  else if(io.motors.indexOf(port)<0) io.motors.push(port);
+  log(pfx+'port '+port+' holds a '+(DEV_NAMES[type]||type));
   renderPorts();
 }
 
-function onSensorValue(ev){
+function onSensorValue(ev,h){
+  const io=activeIO(h);
   const buf=ev.target.value.buffer;
   const v=new Uint8Array(buf), dv=new DataView(buf);
   if(v.length<6) return;
@@ -148,35 +170,38 @@ function onSensorValue(ev){
   if(v[1]===VOLTAGE_PORT||v[1]===CURRENT_PORT) return;
   const val=dv.getFloat32(2,true);
   let port=v[1];                                   /* byte 1 is the port... */
-  if(port!==Tilt.state.port&&port!==Motion.state.port) port=v[0];   /* ...usually */
+  if(port!==io.tilt.port&&port!==io.motion.port) port=v[0];   /* ...usually */
   const raw='['+[...v].join(',')+']';
-  if(port===Tilt.state.port) Tilt.onValue(val,raw);
-  else if(port===Motion.state.port) Motion.onValue(val,raw);
+  if(port===io.tilt.port) Tilt.onValue(val,raw,io);
+  else if(port===io.motion.port) Motion.onValue(val,raw,io);
   renderPorts();
 }
 
-function sensorCondition(key){
-  const t=Tilt.condition(key);
+function sensorCondition(key,h){
+  const io=activeIO(h);
+  const t=Tilt.condition(key,io);
   if(t!==null) return t;
-  const e=sensorEvents.events[key];
+  const e=io.events[key];
   return e ? Date.now()-e.at<EDGE_MS : false;   /* recently happened */
 }
 /* A loop body can take seconds, so a condition may come and go while it runs.
    Comparing counts against a snapshot catches that; a held tilt is also true
    simply by still being held. */
-function snapshotEvents(){
-  const s={}; for(const k in sensorEvents.events) s[k]=sensorEvents.events[k].n; return s;
+function snapshotEvents(h){
+  const io=activeIO(h);
+  const s={}; for(const k in io.events) s[k]=io.events[k].n; return s;
 }
-function metSince(key,snap){
-  const e=sensorEvents.events[key];
+function metSince(key,snap,h){
+  const e=activeIO(h).events[key];
   if(e&&snap[key]!=null&&e.n>snap[key]) return true;
-  return STATE_KEYS.indexOf(key)>=0 ? sensorCondition(key) : false;
+  return STATE_KEYS.indexOf(key)>=0 ? sensorCondition(key,h) : false;
 }
-function sensorAttached(key){
+function sensorAttached(key,h){
   if(key==='SoundSensorInput') return micOn;     /* the tablet's mic, not a hub port */
+  const io=activeIO(h);
   const which=KEY_SENSOR[key];
-  if(which==='tilt') return Tilt.attached();
-  if(which==='distance') return Motion.attached();
+  if(which==='tilt') return Tilt.attached(io);
+  if(which==='distance') return Motion.attached(io);
   return true;
 }
 
@@ -187,26 +212,60 @@ const COND_KEYS=['TiltUp','TiltDown','TiltThisWay','TiltThatWay','TiltSensorInpu
 const PORT_SPRITES={motor:'MotorPowerBlock',tilt:'AnyTilt',distance:'AnyDistanceChange'};
 const UNKNOWN_ICON='<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17v.5"/></svg>';
 const PORT_KINDS={[DEV_MOTOR]:'motor',[DEV_TILT]:'tilt',[DEV_DISTANCE]:'distance',unknown:'unknown'};
-function renderPortTiles(){
-  const el=document.getElementById('hubports'); if(!el) return;
-  el.innerHTML=[1,2].map(n=>{
-    const kind=PORT_KINDS[portDevices[n]]||'empty';
-    const label=kind==='empty'?'empty':kind==='unknown'?'unknown device':(DEV_NAMES[portDevices[n]]);
-    return '<div class="ptile '+kind+'" data-port="'+n+'" data-device="'+kind+'" title="Port '+n+': '+label+'">'+
+function renderPortPair(portMap,hubLabel){
+  return [1,2].map(n=>{
+    const kind=PORT_KINDS[portMap[n]]||'empty';
+    const label=kind==='empty'?'empty':kind==='unknown'?'unknown device':(DEV_NAMES[portMap[n]]);
+    const title=(hubLabel?hubLabel+' — ':'')+'Port '+n+': '+label;
+    return '<div class="ptile '+kind+'" data-port="'+n+'" data-device="'+kind+'" title="'+escapeHtml(title)+'">'+
       '<span class="pnum">'+n+'</span>'+
       (kind==='empty'?'':kind==='unknown'?UNKNOWN_ICON:'<img alt="'+label+'" src="'+S[PORT_SPRITES[kind]].d+'">')+'</div>';
   }).join('');
 }
+function renderPortTiles(){
+  const el=document.getElementById('hubports'); if(!el) return;
+  const list=typeof connectedHubs==='function'?connectedHubs():[];
+  if(list.length===0){
+    el.innerHTML='<div class="hubrow" data-slot="1">'+renderPortPair(fallbackIO.portDevices,'')+'</div>';
+    return;
+  }
+  const multi=list.length>1;
+  el.innerHTML=list.map((h,idx)=>{
+    const slot=idx+1, io=ensureHubIO(h);
+    const id=h.device&&h.device.id?h.device.id:'';
+    const badge=multi?'<span class="rslot" data-slot="'+slot+'">'+slot+'</span>':'';
+    return '<div class="hubrow" data-slot="'+slot+'" data-hub-id="'+escapeHtml(id)+'">'+
+      badge+renderPortPair(io.portDevices,multi?(h.name||'Hub '+slot):'')+'</div>';
+  }).join('');
+}
+function renderHubPortsDetail(h,io){
+  return Tilt.describe(io)+Motion.describe(io)+
+    '<div class="prow"><b>Motor</b> '+(io.motors.length?'port '+io.motors.join(', ')
+        :'not detected')+'</div>'+
+    '<div class="conds">'+COND_KEYS.map(k=>'<span class="'+(sensorCondition(k,h)?'on':'')+'">'+
+        k.replace(/([A-Z])/g,' $1').trim()+'</span>').join('')+'</div>';
+}
 function renderPorts(){
   renderPortTiles();
   const el=document.getElementById('ports'); if(!el) return;
-  el.innerHTML=
-    Tilt.describe()+Motion.describe()+
-    '<div class="prow"><b>Motor</b> '+(sensorEvents.motors.length?'port '+sensorEvents.motors.join(', ')
-        :'not detected')+'</div>'+
-    '<div class="prow"><b>Microphone</b> '+(micOn?'on — level '+micLevel.toFixed(3):'off')+'</div>'+
-    '<div class="conds">'+COND_KEYS.map(k=>'<span class="'+(sensorCondition(k)?'on':'')+'">'+
-        k.replace(/([A-Z])/g,' $1').trim()+'</span>').join('')+'</div>';
+  const list=typeof connectedHubs==='function'?connectedHubs():[];
+  const micRow='<div class="prow"><b>Microphone</b> '+(micOn?'on — level '+micLevel.toFixed(3):'off')+'</div>';
+  if(list.length<=1){
+    const h=list[0], io=activeIO(h);
+    el.innerHTML=
+      Tilt.describe(io)+Motion.describe(io)+
+      '<div class="prow"><b>Motor</b> '+(io.motors.length?'port '+io.motors.join(', ')
+          :'not detected')+'</div>'+
+      micRow+
+      '<div class="conds">'+COND_KEYS.map(k=>'<span class="'+(sensorCondition(k,h)?'on':'')+'">'+
+          k.replace(/([A-Z])/g,' $1').trim()+'</span>').join('')+'</div>';
+    return;
+  }
+  el.innerHTML=list.map((h,idx)=>{
+    const slot=idx+1, io=ensureHubIO(h);
+    return '<div class="phub"><div class="phubhead"><span class="rslot" data-slot="'+slot+'">'+slot+
+      '</span> '+escapeHtml(h.name||'Unnamed hub')+'</div>'+renderHubPortsDetail(h,io)+'</div>';
+  }).join('')+micRow;
 }
 setInterval(renderPorts,250);
 
@@ -248,9 +307,9 @@ async function waitForInput(it,r){
   if(key==='SoundSensorInput'){ micForSensor=true; await ensureMic(); }
   if(EDGE_KEYS.indexOf(key)>=0){
     if(!sensorAttached(key)) log('Wait For: no '+KEY_SENSOR[key]+' sensor attached — this will wait');
-    const start=sensorEvents.events[key].n;
+    const start=activeIO().events[key].n;
     log('waiting for '+prettyKey(key));
-    await until(()=>sensorEvents.events[key].n>start,r);   /* the next one, not the last one */
+    await until(()=>activeIO().events[key].n>start,r);   /* the next one, not the last one */
     return;
   }
   if(STATE_KEYS.indexOf(key)>=0){
@@ -310,10 +369,10 @@ function writeOut(c,data,h){
   if(h.writeMode==='wr') return c.writeValueWithResponse(data);
   return c.writeValue(data);
 }
-async function sendOut(bytes){
-  const h=connectedHub();
-  if(!h||!h.out){ log('no hub connected — command skipped'); return false; }
-  try{ await writeOut(h.out,new Uint8Array(bytes),h); return true; }
+async function sendOut(bytes,h){
+  const target=h||activeHub();
+  if(!target||!target.out){ log('no hub connected — command skipped'); return false; }
+  try{ await writeOut(target.out,new Uint8Array(bytes),target); return true; }
   catch(e){ log('write failed: '+e.message); return false; }
 }
 
@@ -422,11 +481,22 @@ function stopAll(){ stacks.slice().forEach(stopStack); }
 
 /* Chrome throttles timers in a backgrounded tab, so a running On For could
    overshoot its duration by a long way. Halt everything instead. */
-function haltEverything(reason){
+function haltEverything(reason,targetHub){
+  if(targetHub){
+    if(targetHub.out) motorRun(0,targetHub);
+    const list=typeof connectedHubs==='function'?connectedHubs():[];
+    if(targetHub!==activeHub()&&list.length>1) return;
+  }
   if(runners.size===0) return;
   log('halted — '+reason);
   stopAll(); stopSound();
-  motorRun(0);            /* best effort; the On For finally also stops it */
+  if(targetHub){
+    if(targetHub.out) motorRun(0,targetHub);
+  }else{
+    const list=typeof connectedHubs==='function'?connectedHubs():[];
+    if(list.length>0) list.forEach(h=>motorRun(0,h));
+    else motorRun(0);
+  }
 }
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden) haltEverything('app left the foreground');

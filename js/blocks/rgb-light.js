@@ -25,30 +25,32 @@ const LED_IDLE=3;          /* what the hub shows when it is just sitting connect
 const DEFAULT_COLOUR=9;    /* placeholder until an input carries a value */
 
 /* unit is 0, not SI: this is an output, so nothing is being scaled for reading */
-async function ledSetMode(mode){
-  const h=connectedHub();
-  if(!h||!h.inp) return;
+async function ledSetMode(mode,h){
+  const target=h||activeHub();
+  if(!target||!target.inp) return;
   const data=new Uint8Array(inputFormat(LED_PORT,DEV_RGB_LIGHT,mode,0));
   try{
-    if(h.inp.writeValueWithResponse) await h.inp.writeValueWithResponse(data);
-    else await h.inp.writeValue(data);
-    log('light mode '+mode+' ('+(mode?'absolute':'discrete')+')');
-  }catch(e){ log('light mode switch failed: '+e.message); }
+    if(target.inp.writeValueWithResponse) await target.inp.writeValueWithResponse(data);
+    else await target.inp.writeValue(data);
+    log(hubLogPrefix(target)+'light mode '+mode+' ('+(mode?'absolute':'discrete')+')');
+  }catch(e){ log(hubLogPrefix(target)+'light mode switch failed: '+e.message); }
 }
 
-async function ledSet(idx){
+async function ledSet(idx,h){
+  const target=h||activeHub();
   const i=Math.max(0,Math.min(10,Math.round(idx)));
-  await ledSetMode(0);
-  log('light -> '+i+' ('+LED_NAMES[i]+')');
-  return sendOut([LED_PORT,0x04,0x01,i]);
+  await ledSetMode(0,target);
+  log(hubLogPrefix(target)+'light -> '+i+' ('+LED_NAMES[i]+')');
+  return sendOut([LED_PORT,0x04,0x01,i],target);
 }
 
-async function ledSetRGB(r,g,b){
+async function ledSetRGB(r,g,b,h){
+  const target=h||activeHub();
   const clamp=v=>Math.max(0,Math.min(255,Math.round(v)));
   const bytes=[LED_PORT,0x04,3,clamp(r),clamp(g),clamp(b)];
-  await ledSetMode(1);
-  log('light -> rgb('+bytes[3]+','+bytes[4]+','+bytes[5]+')');
-  return sendOut(bytes);
+  await ledSetMode(1,target);
+  log(hubLogPrefix(target)+'light -> rgb('+bytes[3]+','+bytes[4]+','+bytes[5]+')');
+  return sendOut(bytes,target);
 }
 
 const RgbLight={

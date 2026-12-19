@@ -16,22 +16,24 @@ TILT_INFO[TILT.DOWN] ={name:'down',   key:'TiltDown'};
 const STATE_KEYS=['TiltUp','TiltDown','TiltThisWay','TiltThatWay','TiltSensorInput'];
 
 const Tilt={
-  state:{port:null,dir:TILT.NONE,raw:null},
-  reset(){ Tilt.state={port:null,dir:TILT.NONE,raw:null}; },
-  onAttach(port){ Tilt.state.port=port; configurePort(port,DEV_TILT); },
-  onDetach(port){ if(Tilt.state.port===port) Tilt.reset(); },
-  onValue(val,raw){
-    const was=Tilt.state.dir, now=Math.round(val);
-    Tilt.state.dir=now; Tilt.state.raw=raw;
+  get state(){ return activeIO().tilt; },
+  set state(v){ activeIO().tilt=v; },
+  reset(io){ const target=io||activeIO(); target.tilt={port:null,dir:TILT.NONE,raw:null}; },
+  onAttach(port,h){ activeIO(h).tilt.port=port; configurePort(port,DEV_TILT,h); },
+  onDetach(port,h){ const io=activeIO(h); if(io.tilt.port===port) Tilt.reset(io); },
+  onValue(val,raw,io){
+    const target=io||activeIO();
+    const was=target.tilt.dir, now=Math.round(val);
+    target.tilt.dir=now; target.tilt.raw=raw;
     /* no direction mode is free while we are reading direction, so a shake is
        inferred from flipping straight between two tilts */
     if(was!==now){
-      const k=(TILT_INFO[now]||{}).key; if(k) bump(k);
-      if(was!==TILT.NONE&&now!==TILT.NONE) bump('AnyTilt');
+      const k=(TILT_INFO[now]||{}).key; if(k) bump(k,target);
+      if(was!==TILT.NONE&&now!==TILT.NONE) bump('AnyTilt',target);
     }
   },
-  condition(key){
-    const t=Tilt.state;
+  condition(key,io){
+    const t=(io||activeIO()).tilt;
     switch(key){
       case 'TiltUp':          return t.dir===TILT.UP;
       case 'TiltDown':        return t.dir===TILT.DOWN;
@@ -41,9 +43,9 @@ const Tilt={
     }
     return null;    /* not a tilt condition key */
   },
-  attached(){ return Tilt.state.port!=null; },
-  describe(){
-    const t=Tilt.state;
+  attached(io){ return (io||activeIO()).tilt.port!=null; },
+  describe(io){
+    const t=(io||activeIO()).tilt;
     return '<div class="prow"><b>Tilt</b> '+(t.port?'port '+t.port+' — code '+t.dir+
         ' ('+((TILT_INFO[t.dir]||{}).name||'?')+')':'not attached')+
         (t.raw?'<span class="raw">'+t.raw+'</span>':'')+'</div>';
