@@ -199,3 +199,37 @@ test("a ToC heading disappears when every recipe under it is filtered out", asyn
   const heads = [...document.querySelectorAll("#toc h2")];
   assert.deepEqual(heads.filter((h) => h.style.display !== "none").map((h) => h.textContent), ["Recipes"]);
 });
+
+test("recipe cards with a 3D model picture show it alongside the whiteboard; others do not", async (t) => {
+  const { dom, document } = await loadPage();
+  t.after(() => dom.window.close());
+  const m = manifest();
+  assert.ok(m.recipes.some((r) => r.model), "expected at least one recipe with a model image");
+  assert.ok(m.recipes.some((r) => !r.model), "expected at least one recipe without a model image");
+  for (const r of m.recipes) {
+    const img = document.querySelector(`#${r.id} img.model-preview`);
+    if (r.model) {
+      assert.ok(img, `${r.id} model-preview`);
+      assert.equal(img.getAttribute("src"), r.model);
+    } else {
+      assert.equal(img, null, `${r.id} should not have model-preview`);
+    }
+  }
+  for (const r of m.templates) {
+    assert.equal(document.querySelector(`#${r.id} img.model-preview`), null);
+  }
+});
+
+test("clicking a recipe's 3D model picture opens it in the lightbox", async (t) => {
+  const { dom, document } = await loadPage();
+  t.after(() => dom.window.close());
+  const r = manifest().recipes.find((x) => x.model);
+  assert.ok(r, "expected a recipe with a model image");
+  const lb = document.getElementById("lightbox");
+  assert.equal(lb.hidden, true);
+  document.querySelector(`#${r.id} button.model-btn`).click();
+  assert.equal(lb.hidden, false);
+  assert.equal(document.getElementById("lightbox-img").getAttribute("src"), r.model);
+  document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" }));
+  assert.equal(lb.hidden, true);
+});
